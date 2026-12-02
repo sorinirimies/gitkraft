@@ -19,12 +19,17 @@ apps:
     plugs: [home, removable-media, network, ssh-keys, unity7]
 
 parts:
-  # The gnome extension adds its own parts, and snapcraft then wants rustup from a part we name
+  # The gnome extension adds its own parts, and snapcraft then wants Rust from a part we name
   # ("'rustup' not found and part 'gitkraft' does not depend on a part named 'rust-deps'").
+  # The part installs rustup with its script, not the Ubuntu `rustup` package: that package puts
+  # a `cargo` proxy without a toolchain on PATH, and snapcraft's check before the build then
+  # fails ("'cargo' failed with error code 1"); a missing cargo is accepted for a rust-deps part.
   rust-deps:
     plugin: nil
     build-packages:
-      - rustup
+      - curl
+    override-build: |
+      curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
   gitkraft:
     after: [rust-deps]
     plugin: rust
