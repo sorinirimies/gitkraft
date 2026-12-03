@@ -3,8 +3,8 @@
 use gitkraft_platforms::http::Method;
 use gitkraft_platforms::model::{
     ActivityKind, Board, BoardCard, BoardColumn, ChecksState, ItemState, ListQuery, MergeMethod,
-    MergeOptions, MergeOutcome, MergeTiming, NotificationReason, ReviewVerdict, StateFilter,
-    SubjectKind, UpdateStyle,
+    MergeOptions, MergeOutcome, MergeTiming, NewPullRequest, NotificationReason, ReviewVerdict,
+    StateFilter, SubjectKind, UpdateStyle,
 };
 use gitkraft_platforms::testing::FakeClient;
 use gitkraft_platforms::{Account, Backend, ItemKind, PlatformError, PlatformKind, RepoId, Secret};
@@ -1795,4 +1795,109 @@ async fn cards_are_created_and_ordered_on_github_and_created_on_gitlab() {
             && sent.contains(&format!("\"labels\":\"{}\"", board.columns[1].name)),
         "{sent}"
     );
+}
+
+#[tokio::test]
+async fn github_creates_an_issue_and_a_draft_pull_request() {
+    let fake = FakeClient::new();
+    fake.push_json(
+        "https://api.github.com/repos/o/r/issues",
+        r#"{"number":7,"title":"Broken","state":"open","body":"it breaks"}"#,
+    );
+    fake.push_json(
+        "https://api.github.com/repos/o/r/pulls",
+        r#"{"number":8,"title":"Fix","state":"open","draft":true,"head":{"ref":"fix"},"base":{"ref":"main"}}"#,
+    );
+    let b = github(&fake);
+    let issue = b
+        .create_issue(&repo(), "  Broken ", "it breaks")
+        .await
+        .expect("issue");
+    assert_eq!((issue.number, issue.title.as_str()), (7, "Broken"));
+    let pr = b
+        .create_pull_request(
+            &repo(),
+            &NewPullRequest {
+                title: "Fix".into(),
+                body: "b".into(),
+                head: "fix".into(),
+                base: "main".into(),
+                draft: true,
+            },
+        )
+        .await
+        .expect("pr");
+    assert_eq!(pr.number, 8);
+    let sent = fake.requests();
+    let body = |i: usize| {
+        String::from_utf8_lossy(sent[i].body.as_deref().unwrap_or_default()).into_owned()
+    };
+    assert_eq!(body(0), r#"{"body":"it breaks","title":"Broken"}"#);
+    assert!(body(1).contains(r#""draft":true"#) && body(1).contains(r#""head":"fix""#));
+}
+
+#[tokio::test]
+async fn gitea_marks_a_draft_by_title_and_gitlab_uses_its_own_fields() {
+    let fake = FakeClient::new();
+    fake.push_json(
+        "https://codeberg.org/api/v1/repos/o/r/pulls",
+        r#"{"number":3,"title":"WIP: Fix","state":"open"}"#,
+    );
+    fake.push_json(
+        "https://gitlab.com/api/v4/projects/g%2Fs%2Fp/issues",
+        r#"{"iid":4,"title":"T","state":"opened"}"#,
+    );
+    fake.push_json(
+        "https://gitlab.com/api/v4/projects/g%2Fs%2Fp/merge_requests",
+        r#"{"iid":5,"title":"Draft: Fix","state":"opened"}"#,
+    );
+    let new = NewPullRequest {
+        title: "Fix".into(),
+        head: "fix".into(),
+        base: "main".into(),
+        draft: true,
+        ..NewPullRequest::default()
+    };
+    gitea(&fake)
+        .create_pull_request(&RepoId::new("codeberg.org", "o", "r"), &new)
+        .await
+        .expect("gitea pr");
+    let lab = RepoId::new("gitlab.com", "g/s", "p");
+    let i = gitlab(&fake)
+        .create_issue(&lab, "T", "d")
+        .await
+        .expect("gitlab issue");
+    assert_eq!(i.number, 4);
+    let m = gitlab(&fake)
+        .create_pull_request(&lab, &new)
+        .await
+        .expect("gitlab mr");
+    assert_eq!(m.number, 5);
+    let sent = fake.requests();
+    let body = |i: usize| {
+        String::from_utf8_lossy(sent[i].body.as_deref().unwrap_or_default()).into_owned()
+    };
+    assert!(body(0).contains(r#""title":"WIP: Fix""#));
+    assert!(body(1).contains(r#""description":"d""#));
+    assert!(body(2).contains(r#""source_branch":"fix""#) && body(2).contains("Draft: Fix"));
+}
+
+#[tokio::test]
+async fn an_empty_title_or_identical_branches_are_refused_before_any_request() {
+    let fake = FakeClient::new();
+    let b = github(&fake);
+    assert!(b.create_issue(&repo(), "   ", "x").await.is_err());
+    let same = NewPullRequest {
+        title: "t".into(),
+        head: "main".into(),
+        base: "main".into(),
+        ..NewPullRequest::default()
+    };
+    assert!(b.create_pull_request(&repo(), &same).await.is_err());
+    assert!(
+        b.create_pull_request(&repo(), &NewPullRequest::default())
+            .await
+            .is_err()
+    );
+    assert!(fake.requests().is_empty());
 }

@@ -11,8 +11,8 @@ use crate::http::{HttpClient, Method};
 use crate::model::{
     ActivityDay, ActivityEntry, ActivityKind, Capabilities, ChecksState, Comment, DayActivity,
     Issue, ItemState, Label, ListQuery, MergeMethod, MergeOptions, MergeOutcome, MergeTiming,
-    Notification, NotificationReason, PullRequest, RepoInfo, Review, ReviewVerdict, StateFilter,
-    SubjectKind, UpdateStyle, User,
+    NewPullRequest, Notification, NotificationReason, PullRequest, RepoInfo, Review, ReviewVerdict,
+    StateFilter, SubjectKind, UpdateStyle, User,
 };
 use crate::platform::{PlatformKind, RepoId};
 use gitkraft_settings::dashboard::Involvement;
@@ -292,6 +292,45 @@ impl<C: HttpClient> GitHubLike<C> {
             )
             .await
             .map(|_| ())
+    }
+
+    pub(crate) async fn create_issue(
+        &self,
+        repo: &RepoId,
+        title: &str,
+        body: &str,
+    ) -> Result<Issue> {
+        let res = self
+            .api
+            .post_json(
+                &format!("{}/issues", Self::repo_path(repo)),
+                &json!({ "title": title, "body": body }),
+            )
+            .await?;
+        Ok(parse::<IssueDto>(&res)?.into_model(repo))
+    }
+
+    pub(crate) async fn create_pull_request(
+        &self,
+        repo: &RepoId,
+        new: &NewPullRequest,
+    ) -> Result<PullRequest> {
+        let mut payload = json!({
+            "title": new.title, "body": new.body, "head": new.head, "base": new.base,
+        });
+        if new.draft {
+            if self.is_github() {
+                payload["draft"] = json!(true);
+            } else {
+                // Gitea / Forgejo mark a work in progress by a title prefix.
+                payload["title"] = json!(format!("WIP: {}", new.title));
+            }
+        }
+        let res = self
+            .api
+            .post_json(&format!("{}/pulls", Self::repo_path(repo)), &payload)
+            .await?;
+        Ok(parse::<PullDto>(&res)?.into_model(repo))
     }
 
     /// Every repository the token's user owns, belongs to through an organisation or

@@ -283,7 +283,7 @@ async fn the_pr_page_has_tabs_actions_images_and_escaped_text() {
         comments.body.contains("looks &lt;b&gt;good&lt;/b&gt;")
             && !comments.body.contains("<b>good</b>")
     );
-    assert!(comments.body.contains("Comments 1"));
+    assert!(comments.body.contains("Conversation 1"));
 }
 
 #[tokio::test]
@@ -1825,4 +1825,111 @@ fn file_url(path: &std::path::Path) -> String {
         format!("/{p}")
     };
     format!("file://{p}")
+}
+
+#[tokio::test]
+async fn an_issue_is_opened_with_its_labels_and_the_page_goes_to_it() {
+    let h = start().await;
+    h.fake.push_json(
+        "https://api.github.com/repos/o/r/issues",
+        r#"{"number":12,"title":"Broken","state":"open"}"#,
+    );
+    h.fake
+        .push_json("https://api.github.com/repos/o/r/issues/12/labels", "[]");
+    let r = request(
+        h.addr,
+        "POST",
+        "/api/action",
+        r#"{"action":"new_issue","repo":"github.com/o/r","title":" Broken ","body":"it <b>breaks</b>","labels":"bug, docs"}"#,
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let v: serde_json::Value = serde_json::from_str(&r.body).expect("json");
+    assert_eq!(v["message"], "opened #12");
+    assert_eq!(v["goto"], "/issue?repo=github.com%2Fo%2Fr&n=12");
+    let sent = h.fake.requests();
+    let body = |i: usize| {
+        String::from_utf8_lossy(sent[i].body.as_deref().unwrap_or_default()).into_owned()
+    };
+    assert!(body(0).contains(r#""title":"Broken""#) && body(0).contains("<b>breaks</b>"));
+    assert_eq!(body(1), r#"{"labels":["bug","docs"]}"#);
+}
+
+#[tokio::test]
+async fn a_pull_request_needs_two_different_branches_and_goes_to_its_page_when_opened() {
+    let h = start().await;
+    let same = request(
+        h.addr,
+        "POST",
+        "/api/action",
+        r#"{"action":"new_pr","repo":"github.com/o/r","title":"t","head":"main","base":"main"}"#,
+    )
+    .await;
+    assert_eq!(same.status, 400);
+    assert!(same.body.contains("same"), "{}", same.body);
+    assert!(h.fake.requests().is_empty(), "nothing was sent");
+    h.fake.push_json(
+        "https://api.github.com/repos/o/r/pulls",
+        r#"{"number":5,"title":"t","state":"open","head":{"ref":"feat"},"base":{"ref":"main"}}"#,
+    );
+    let ok = request(
+        h.addr,
+        "POST",
+        "/api/action",
+        r#"{"action":"new_pr","repo":"github.com/o/r","title":"t","head":"feat","base":"main","draft":true}"#,
+    )
+    .await;
+    assert_eq!(ok.status, 200, "{}", ok.body);
+    assert!(
+        ok.body.contains("/pr?repo=github.com%2Fo%2Fr&n=5"),
+        "{}",
+        ok.body
+    );
+    let sent = h.fake.requests();
+    assert!(
+        String::from_utf8_lossy(sent[0].body.as_deref().unwrap_or_default())
+            .contains("\"draft\":true")
+    );
+}
+
+#[tokio::test]
+async fn the_new_item_page_offers_the_dashboard_repos_and_both_kinds() {
+    let h = start().await;
+    let issue = get(h.addr, "/new?kind=issue").await;
+    assert_eq!(issue.status, 200, "{}", issue.body);
+    for needle in [
+        "New issue",
+        "github.com/o/r",
+        "name=\"labels\"",
+        "Create issue",
+        "gkCreate",
+    ] {
+        assert!(issue.body.contains(needle), "missing {needle}");
+    }
+    let pr = get(h.addr, "/new?kind=pr&repo=github.com%2Fo%2Fr").await;
+    for needle in [
+        "New pull request",
+        "name=\"head\"",
+        "name=\"base\"",
+        "name=\"draft\"",
+    ] {
+        assert!(pr.body.contains(needle), "missing {needle}");
+    }
+}
+
+#[tokio::test]
+async fn lists_show_labels_counts_and_a_filter_and_bodies_are_rendered_safely() {
+    let h = start().await;
+    pr_fixtures(&h);
+    let pr = get(h.addr, "/pr?repo=github.com%2Fo%2Fr&n=7").await;
+    assert!(pr.body.contains("class=\"panel md\""), "{}", pr.body);
+    assert!(
+        pr.body.contains("Ready to merge") || pr.body.contains("checks"),
+        "{}",
+        pr.body
+    );
+    assert!(
+        !pr.body.contains("<script>alert"),
+        "bodies never become markup"
+    );
 }

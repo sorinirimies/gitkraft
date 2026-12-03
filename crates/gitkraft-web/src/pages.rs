@@ -40,7 +40,7 @@ pub struct NavItem {
 }
 
 /// One row of a dashboard list, whatever the section kind.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Row {
     /// Where the row links to.
     pub href: String,
@@ -52,6 +52,25 @@ pub struct Row {
     pub title: String,
     /// Secondary text.
     pub meta: String,
+    /// Labels as `(name, hex colour)`.
+    pub labels: Vec<(String, String)>,
+    /// Short facts shown after the title: comments, size, conflicts.
+    pub facts: Vec<String>,
+}
+
+/// `(name, colour)` of labels; a colour that is not 3 or 6 hex digits becomes grey.
+fn label_chips(labels: &[gitkraft_platforms::model::Label]) -> Vec<(String, String)> {
+    labels
+        .iter()
+        .map(|l| {
+            let c = l.color.trim_start_matches('#');
+            let ok = matches!(c.len(), 3 | 6) && c.chars().all(|x| x.is_ascii_hexdigit());
+            (
+                l.name.clone(),
+                if ok { c.to_string() } else { "8b8b9b".into() },
+            )
+        })
+        .collect()
 }
 
 fn item_href(path: &str, repo: &RepoId, number: u64) -> String {
@@ -118,6 +137,19 @@ pub fn rows_in(data: &SectionData, multi: bool) -> Vec<Row> {
                     (ItemState::Open, _) if p.draft => ("◌", "mu"),
                     (s, _) => state_mark(s),
                 };
+                let mut facts = Vec::new();
+                if p.draft {
+                    facts.push("draft".to_string());
+                }
+                if p.mergeable == Some(false) {
+                    facts.push("⚠ conflicts".to_string());
+                }
+                if let (Some(a), Some(d)) = (p.additions, p.deletions) {
+                    facts.push(format!("+{a} −{d}"));
+                }
+                if p.comments > 0 {
+                    facts.push(format!("💬 {}", p.comments));
+                }
                 Row {
                     href: item_href("/pr", &p.repo, p.number),
                     mark,
@@ -130,6 +162,8 @@ pub fn rows_in(data: &SectionData, multi: bool) -> Vec<Row> {
                         p.author.login,
                         ago(p.updated_at)
                     ),
+                    labels: label_chips(&p.labels),
+                    facts,
                 }
             })
             .collect(),
@@ -150,6 +184,12 @@ pub fn rows_in(data: &SectionData, multi: bool) -> Vec<Row> {
                         i.author.login,
                         ago(i.updated_at)
                     ),
+                    labels: label_chips(&i.labels),
+                    facts: if i.comments > 0 {
+                        vec![format!("💬 {}", i.comments)]
+                    } else {
+                        Vec::new()
+                    },
                 }
             })
             .collect(),
@@ -193,6 +233,7 @@ pub fn rows_in(data: &SectionData, multi: bool) -> Vec<Row> {
                             ago(run.created_at)
                         )
                     },
+                    ..Row::default()
                 }
             })
             .collect(),
@@ -230,6 +271,7 @@ pub fn rows_in(data: &SectionData, multi: bool) -> Vec<Row> {
                         n.repo.as_ref().map(RepoId::full_name).unwrap_or_default(),
                         ago(n.updated_at)
                     ),
+                    ..Row::default()
                 }
             })
             .collect(),
@@ -443,20 +485,33 @@ async fn dashboard(cx: &Cx) -> Result<impl View> {
         ),
     };
     let empty = rows.is_empty() && errors.is_empty();
+    let count = rows.len();
     let active = index.map(|i| format!("s{i}")).unwrap_or_default();
     Ok(view! {
         shell(title: format!("{name} · GitKraft"), nav: nav(session, &active), vars: session.css_vars(), token: session.token().to_string(),
-            <h1>(name.clone())</h1>
+            <div class="head">
+                <h1>(name.clone())</h1>
+                <span class="count dim" id="gk-count">(format!("{count} items"))</span>
+                <span class="grow"></span>
+                <a class="btn" href="/new?kind=issue">"＋ New issue"</a>
+                <a class="btn primary" href="/new?kind=pr">"＋ New pull request"</a>
+            </div>
             <div class="scope">
                 for c in chips { <a class=(c.class) href=(c.href)>(c.label)</a> }
             </div>
+            if !empty { <input id="gk-filter" class="filter" type="search" placeholder="Filter this list…  ( / )" autocomplete="off" aria-label="Filter this list"> }
             for e in errors { <div class="note err">(e)</div> }
-            if empty { <p class="dim">"Nothing here."</p> }
-            <table>
+            if empty { <p class="dim">"Nothing here. Everything in this section is done, or the filters of its dashboard.toml entry match nothing."</p> }
+            <table class="list" id="gk-list">
                 for r in rows {
-                    <tr>
+                    <tr class="item">
                         <td class="mark"><span class=(r.class)>(r.mark)</span></td>
-                        <td><a href=(r.href)>(r.title)</a><div class="meta small">(r.meta)</div></td>
+                        <td>
+                            <a class="title" href=(r.href)>(r.title)</a>
+                            for (l, c) in r.labels { <span class="chip" style=(format!("--c:#{c}"))>(l)</span> }
+                            for f in r.facts { <span class="fact">(f)</span> }
+                            <div class="meta small">(r.meta)</div>
+                        </td>
                     </tr>
                 }
             </table>
@@ -538,18 +593,47 @@ async fn pull_request(cx: &Cx) -> Result<impl View> {
         Some(ChecksState::Pending) => "● checks running",
         None => "",
     };
-    let reviews: Vec<String> = detail
-        .reviews
-        .iter()
-        .map(|r| {
-            let what = match r.verdict {
-                Some(ReviewVerdict::Approve) => "approved",
-                Some(ReviewVerdict::RequestChanges) => "requested changes",
-                _ => "commented",
-            };
-            format!("{} {what}", r.author.login)
-        })
-        .collect();
+    // The latest verdict of each reviewer, in the order they first appeared.
+    let mut reviews: Vec<(String, &'static str)> = Vec::new();
+    for r in &detail.reviews {
+        let (what, class) = match r.verdict {
+            Some(ReviewVerdict::Approve) => ("approved", "ok"),
+            Some(ReviewVerdict::RequestChanges) => ("requested changes", "err"),
+            _ => ("commented", "mu"),
+        };
+        let text = format!("{} {what}", r.author.login);
+        match reviews
+            .iter_mut()
+            .find(|(t, _)| t.split(' ').next() == Some(r.author.login.as_str()))
+        {
+            // a plain comment never replaces an approval or a request for changes
+            Some(slot) if class == "mu" => {
+                let _ = slot;
+            }
+            Some(slot) => *slot = (text, class),
+            None => reviews.push((text, class)),
+        }
+    }
+    let (verdict, verdict_class) = if pr.mergeable == Some(false) {
+        ("⚠ Conflicts must be resolved before merging", "err")
+    } else if pr.checks == Some(ChecksState::Failure) {
+        ("✘ Some checks failed", "err")
+    } else if reviews.iter().any(|(_, c)| *c == "err") {
+        ("✘ Changes were requested", "err")
+    } else if pr.checks == Some(ChecksState::Pending) {
+        ("● Checks are still running", "warn")
+    } else if pr.behind == Some(true) {
+        ("↓ Behind the target branch: update it first", "warn")
+    } else if pr.draft {
+        ("◌ Draft: mark it ready first", "mu")
+    } else {
+        ("✔ Ready to merge", "ok")
+    };
+    let files = detail
+        .diff
+        .lines()
+        .filter(|l| l.starts_with("diff --git "))
+        .count();
     // Each line with where a comment on it lands (`path:line`, empty for headers); a click on such
     // a line asks for the comment and sends its index, which the server maps again.
     let at = gitkraft_platforms::diffpos::positions(&detail.diff);
@@ -614,7 +698,6 @@ async fn pull_request(cx: &Cx) -> Result<impl View> {
     let ai_catch_up = with(serde_json::json!({"action": "pr_ai", "what": "catch_up"}));
     let ai_review = with(serde_json::json!({"action": "pr_ai", "what": "review"}));
     let line_comment = with(serde_json::json!({"action": "line_comment"}));
-    let labels: Vec<String> = pr.labels.iter().map(|l| l.name.clone()).collect();
     Ok(view! {
         shell(title: format!("{} · #{number}", pr.title), nav: nav(session, ""), vars: session.css_vars(), token: session.token().to_string(),
             <h1>(pr.title.clone())</h1>
@@ -626,38 +709,48 @@ async fn pull_request(cx: &Cx) -> Result<impl View> {
                 else if pr.behind == Some(true) { " "<span class="warn">"↓ behind target · update branch"</span> }
                 if let (Some(a), Some(d)) = (pr.additions, pr.deletions) { " "<span class="mu">(format!("+{a} −{d}"))</span> }
             </div>
-            if !labels.is_empty() { <div class="meta small">"labels: "(labels.join(", "))</div> }
+            if !pr.labels.is_empty() { <div class="labels">for (l, c) in label_chips(&pr.labels) { <span class="chip" style=(format!("--c:#{c}"))>(l)</span> }</div> }
             for e in detail.errors.clone() { <div class="note warn">(e)</div> }
-            <div class="bar">
-                if gitkraft_hub::browser::is_web_url(&pr.url) { <a class="btn" href=(pr.url.clone()) target="_blank" rel="noopener noreferrer" title="Open this pull request on the forge">"Open in browser ↗"</a> }
-                <button class="primary" data-act=(approve) data-from="note" onclick="actBtn(this)">"Approve"</button>
-                <button data-act=(changes) data-from="note" onclick="actBtn(this)">"Request changes"</button>
-                if open {
-                    <button data-act=(merge) data-confirm="Merge this pull request?" onclick="actBtn(this)">"Merge"</button>
-                    <button data-act=(squash) data-confirm="Squash and merge?" onclick="actBtn(this)">"Squash"</button>
-                    <select id="mm" title="Method for the buttons that follow">
+            if open {
+                <div class="panel mergebox">
+                    <span class=(format!("why {verdict_class}"))>(verdict)</span>
+                    <select id="mm" title="How the commits are combined">
                         <option value="merge">"merge commit"</option>
                         <option value="squash">"squash"</option>
                         <option value="rebase">"rebase"</option>
                     </select>
+                    <button class="primary" data-act=(merge) data-method="mm" data-confirm="Merge this pull request?" onclick="actBtn(this)">"Merge"</button>
+                    <button data-act=(squash) data-confirm="Squash and merge?" onclick="actBtn(this)">"Squash"</button>
                     <button data-act=(when_green) data-method="mm" data-confirm="Merge when the checks pass?" onclick="actBtn(this)">"When green"</button>
-                    <button data-act=(queue) data-method="mm" data-confirm="Add to the merge queue?" onclick="actBtn(this)">"Queue"</button>
-                    <button class="danger" data-act=(force) data-method="mm" data-confirm="FORCE merge past branch rules? This needs admin rights and skips required checks and reviews." onclick="actBtn(this)">"Force merge"</button>
-                    <button data-act=(update) data-confirm="Update this branch with its target branch?" onclick="actBtn(this)">"Update branch"</button>
-                    <button data-act=(cancel_auto) data-confirm="Cancel the scheduled merge or leave the merge queue?" onclick="actBtn(this)">"Cancel auto-merge"</button>
-                }
+                </div>
+            }
+            <div class="bar">
+                <button class="primary" data-act=(approve) data-from="note" onclick="actBtn(this)">"Approve"</button>
+                <button data-act=(changes) data-from="note" onclick="actBtn(this)">"Request changes"</button>
+                if gitkraft_hub::browser::is_web_url(&pr.url) { <a class="btn" href=(pr.url.clone()) target="_blank" rel="noopener noreferrer" title="Open this pull request on the forge">"Open in browser ↗"</a> }
                 <button data-act=(worktree) title="Fetch this pull request into a worktree next to your local checkout" onclick="actBtn(this)">"Check out"</button>
-                <button data-act=(ai_summary) data-show="ai" title="AI summary of this pull request (a draft; the host must allow it with `gitkraft-tui ai-allow`)" onclick="actBtn(this)">"Summarize"</button>
-                <button data-act=(ai_catch_up) data-show="ai" data-since="1" title="AI catch-up on the thread (a draft)" onclick="actBtn(this)">"Catch up"</button>
-                <button data-act=(ai_review) data-show="ai" data-into="note" title="AI review notes to edit and send yourself (a draft)" onclick="actBtn(this)">"Review draft"</button>
-                <button data-act=(edit_labels) data-ask="Labels to change, like +bug -wontfix" data-field="text" onclick="actBtn(this)">"Labels"</button>
+                <details class="more">
+                    <summary>"More ▾"</summary>
+                    <div class="pop">
+                        if open {
+                            <button data-act=(queue) data-method="mm" data-confirm="Add to the merge queue?" onclick="actBtn(this)">"Queue"</button>
+                            <button data-act=(update) data-confirm="Update this branch with its target branch?" onclick="actBtn(this)">"Update branch"</button>
+                            <button data-act=(cancel_auto) data-confirm="Cancel the scheduled merge or leave the merge queue?" onclick="actBtn(this)">"Cancel auto-merge"</button>
+                            <button class="danger" data-act=(force) data-method="mm" data-confirm="FORCE merge past branch rules? This needs admin rights and skips required checks and reviews." onclick="actBtn(this)">"Force merge"</button>
+                        }
+                        <button data-act=(ai_summary) data-show="ai" title="AI summary of this pull request (a draft; the host must allow it with `gitkraft-tui ai-allow`)" onclick="actBtn(this)">"Summarize"</button>
+                        <button data-act=(ai_catch_up) data-show="ai" data-since="1" title="AI catch-up on the thread (a draft)" onclick="actBtn(this)">"Catch up"</button>
+                        <button data-act=(ai_review) data-show="ai" data-into="note" title="AI review notes to edit and send yourself (a draft)" onclick="actBtn(this)">"Review draft"</button>
+                        <button data-act=(edit_labels) data-ask="Labels to change, like +bug -wontfix" data-field="text" onclick="actBtn(this)">"Labels"</button>
+                    </div>
+                </details>
+                <span class="grow"></span>
                 <button class="danger" data-act=(toggle) data-confirm=(format!("{toggle_label} this pull request?")) onclick="actBtn(this)">(toggle_label)</button>
             </div>
             <pre id="ai" class="panel" hidden="hidden"></pre>
             <nav class="tabs">
-                <a href=(format!("{base}&tab=overview")) class=(if tab == "overview" { "on" } else { "" })>"Overview"</a>
-                <a href=(format!("{base}&tab=diff")) class=(if tab == "diff" { "on" } else { "" })>"Diff"</a>
-                <a href=(format!("{base}&tab=comments")) class=(if tab == "comments" { "on" } else { "" })>(format!("Comments {}", detail.comments.len()))</a>
+                <a href=(format!("{base}&tab=overview")) class=(if tab != "diff" { "on" } else { "" })>(format!("Conversation {}", detail.comments.len()))</a>
+                <a href=(format!("{base}&tab=diff")) class=(if tab == "diff" { "on" } else { "" })>(format!("Diff {files}"))</a>
             </nav>
             if tab == "diff" {
                 <div class="meta small">"Click a line to comment on it."</div>
@@ -666,20 +759,100 @@ async fn pull_request(cx: &Cx) -> Result<impl View> {
                         <div class=(class) data-l=(i.to_string()) data-at=(anchor)>(text)</div>
                     }
                 </div>
-            } else if tab == "comments" {
-                for c in detail.comments.clone() {
-                    <div class="comment"><b>(c.author.login.clone())</b>" "<span class="meta small">(ago(c.created_at))</span><pre>(c.body.clone())</pre></div>
-                }
-                <h2>"Write a comment"</h2>
-                <textarea id="note" placeholder="Comment, or the note for a review"></textarea>
-                <div class="bar"><button class="primary" data-act=(comment) data-from="note" onclick="actBtn(this)">"Comment"</button></div>
             } else {
-                for r in reviews { <div>(r)</div> }
-                <div class="panel"><pre>(if pr.body.trim().is_empty() { "No description.".to_string() } else { pr.body.clone() })</pre></div>
+                if !reviews.is_empty() { <div class="reviews">for (r, class) in reviews { <span class=(format!("review {class}"))>(r)</span> }</div> }
+                <div class="panel md">(Unescaped::new_unchecked(if pr.body.trim().is_empty() { "<p class=\"dim\">No description.</p>".to_string() } else { crate::markdown::to_html(&pr.body) }))</div>
                 for url in images { <img class="shot" loading="lazy" referrerpolicy="no-referrer" src=(url)> }
-                <h2>"Note for a review"</h2>
-                <textarea id="note" placeholder="Optional for approving, required for requesting changes"></textarea>
+                for c in detail.comments.clone() {
+                    <div class="comment"><b>(c.author.login.clone())</b>" "<span class="meta small">(ago(c.created_at))</span><div class="md">(Unescaped::new_unchecked(crate::markdown::to_html(&c.body)))</div></div>
+                }
+                <h2>"Write a comment or a review note"</h2>
+                <textarea id="note" placeholder="Comment, or the note for a review (optional for approving, required for requesting changes)"></textarea>
+                <div class="bar"><button class="primary" data-act=(comment) data-from="note" onclick="actBtn(this)">"Comment"</button></div>
             }
+        )
+    })
+}
+
+/// The branch the first checkout is on and the branch a pull request most likely goes into.
+fn branch_guess(session: &Session) -> (String, String) {
+    session.repos().first().map_or_else(
+        || (String::new(), "main".into()),
+        |dir| gitkraft_hub::project::branch_guess(dir),
+    )
+}
+
+/// The repositories a new issue or pull request can go to: the checkout's remotes, then the
+/// ones the dashboard names.
+fn target_repos(session: &Session) -> Vec<String> {
+    let mut repos: Vec<String> = session.project().repos().iter().map(RepoId::key).collect();
+    for s in &session.dashboard().sections {
+        for r in &s.repos {
+            if !repos.contains(r) && RepoId::from_key(r).is_some() {
+                repos.push(r.clone());
+            }
+        }
+    }
+    repos
+}
+
+#[derive(Debug)]
+#[topcoat::router::query_params(error = redirect("/"))]
+pub struct NewParams {
+    /// `issue` or `pr`.
+    pub kind: Option<String>,
+    /// `host/owner/name`.
+    pub repo: Option<String>,
+}
+
+/// The form that opens an issue or a pull request.
+#[page("/new")]
+async fn new_item(cx: &Cx) -> Result<impl View> {
+    let params = query_params::<NewParams>(cx)?;
+    let session: &Session = app_context(cx);
+    let is_pr = params.kind.as_deref() == Some("pr");
+    let repos = target_repos(session);
+    let chosen = params
+        .repo
+        .clone()
+        .filter(|r| RepoId::from_key(r).is_some())
+        .or_else(|| repos.first().cloned())
+        .unwrap_or_default();
+    let (head, base) = branch_guess(session);
+    let kind = if is_pr { "pr" } else { "issue" };
+    let heading = if is_pr {
+        "New pull request"
+    } else {
+        "New issue"
+    };
+    Ok(view! {
+        shell(title: format!("{heading} · GitKraft"), nav: nav(session, ""), vars: session.css_vars(), token: session.token().to_string(),
+            <div class="head">
+                <h1>(heading)</h1>
+                <span class="grow"></span>
+                <a class="btn" href=(if is_pr { "/new?kind=issue" } else { "/new?kind=pr" })>(if is_pr { "Open an issue instead" } else { "Open a pull request instead" })</a>
+            </div>
+            if repos.is_empty() { <div class="note warn">"No repository known: start gitkraft-web inside a checkout, or name repositories in dashboard.toml. You can still type one below."</div> }
+            <form class="form" onsubmit="return gkCreate(this)" data-kind=(kind)>
+                <label>"Repository (host/owner/name)"
+                    <input type="text" name="repo" list="gk-repos" value=(chosen) required="required" autocomplete="off" placeholder="github.com/owner/name">
+                </label>
+                <datalist id="gk-repos">for r in repos { <option value=(r)></option> }</datalist>
+                if is_pr {
+                    <div class="row2">
+                        <label>"From branch"<input type="text" name="head" value=(head) required="required" placeholder="feature/my-change"></label>
+                        <label>"Into branch"<input type="text" name="base" value=(base) required="required" placeholder="main"></label>
+                    </div>
+                }
+                <label>"Title"<input type="text" name="title" required="required" autofocus="autofocus" placeholder="A short summary"></label>
+                <label>"Description (Markdown)"<textarea name="body" placeholder="What and why. Link issues with #123."></textarea></label>
+                if is_pr {
+                    <label><span><input type="checkbox" name="draft"> " Open as a draft"</span></label>
+                } else {
+                    <label>"Labels (space separated, optional)"<input type="text" name="labels" placeholder="bug docs"></label>
+                }
+                <div class="bar"><button class="primary" type="submit">(if is_pr { "Create pull request" } else { "Create issue" })</button><a class="btn" href="/">"Cancel"</a></div>
+            </form>
         )
     })
 }
@@ -718,7 +891,6 @@ async fn issue(cx: &Cx) -> Result<impl View> {
             .collect::<Vec<_>>()
             .join("\n")
     ));
-    let labels: Vec<String> = issue.labels.iter().map(|l| l.name.clone()).collect();
     Ok(view! {
         shell(title: format!("{} · #{number}", issue.title), nav: nav(session, ""), vars: session.css_vars(), token: session.token().to_string(),
             <h1>(issue.title.clone())</h1>
@@ -726,10 +898,10 @@ async fn issue(cx: &Cx) -> Result<impl View> {
                 <span class=(if open { "badge open" } else { "badge closed" })>(if open { "open" } else { "closed" })</span>
                 " "(format!("{}#{number} by {}", repo.full_name(), issue.author.login))
             </div>
-            if !labels.is_empty() { <div class="meta small">"labels: "(labels.join(", "))</div> }
-            <div class="panel"><pre>(if issue.body.trim().is_empty() { "No description.".to_string() } else { issue.body.clone() })</pre></div>
+            if !issue.labels.is_empty() { <div class="labels">for (l, c) in label_chips(&issue.labels) { <span class="chip" style=(format!("--c:#{c}"))>(l)</span> }</div> }
+            <div class="panel md">(Unescaped::new_unchecked(if issue.body.trim().is_empty() { "<p class=\"dim\">No description.</p>".to_string() } else { crate::markdown::to_html(&issue.body) }))</div>
             for url in images { <img class="shot" loading="lazy" referrerpolicy="no-referrer" src=(url)> }
-            for c in comments { <div class="comment"><b>(c.author.login.clone())</b>" "<span class="meta small">(ago(c.created_at))</span><pre>(c.body.clone())</pre></div> }
+            for c in comments { <div class="comment"><b>(c.author.login.clone())</b>" "<span class="meta small">(ago(c.created_at))</span><div class="md">(Unescaped::new_unchecked(crate::markdown::to_html(&c.body)))</div></div> }
             <textarea id="note" placeholder="Write a comment"></textarea>
             <div class="bar">
                 if gitkraft_hub::browser::is_web_url(&issue.url) { <a class="btn" href=(issue.url.clone()) target="_blank" rel="noopener noreferrer" title="Open this issue on the forge">"Open in browser ↗"</a> }

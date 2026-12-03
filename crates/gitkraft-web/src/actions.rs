@@ -33,6 +33,36 @@ pub enum ActionRequest {
         #[serde(default)]
         into: Option<String>,
     },
+    /// Open an issue; the page then shows it.
+    NewIssue {
+        /// `host/owner/name`.
+        repo: String,
+        /// Title.
+        title: String,
+        /// Markdown description.
+        #[serde(default)]
+        body: String,
+        /// Labels to put on it, like `bug good-first-issue`.
+        #[serde(default)]
+        labels: String,
+    },
+    /// Open a pull (merge) request; the page then shows it.
+    NewPr {
+        /// `host/owner/name`.
+        repo: String,
+        /// Title.
+        title: String,
+        /// Markdown description.
+        #[serde(default)]
+        body: String,
+        /// Branch with the changes.
+        head: String,
+        /// Branch they go into.
+        base: String,
+        /// Open it as a draft.
+        #[serde(default)]
+        draft: bool,
+    },
     /// Post a comment.
     Comment {
         /// `host/owner/name`.
@@ -373,7 +403,98 @@ pub async fn perform_to(
         let r = session.add_repo(dest.canonicalize().unwrap_or(dest));
         return Ok((format!("cloned into {shown}"), Some(format!("/git?r={r}"))));
     }
+    if matches!(
+        req,
+        ActionRequest::NewIssue { .. } | ActionRequest::NewPr { .. }
+    ) {
+        if session.is_demo() {
+            return Err("the demo is read-only".into());
+        }
+        let out = create_item(session, req).await;
+        session.invalidate();
+        return out.map(|(m, goto)| (m, Some(goto)));
+    }
     perform_inner(session, req).await.map(|m| (m, None))
+}
+
+/// Opens an issue or a pull request; what to say and the page that shows it.
+async fn create_item(session: &Session, req: ActionRequest) -> Result<(String, String), String> {
+    let hub = session.hub();
+    match req {
+        ActionRequest::NewIssue {
+            repo,
+            title,
+            body,
+            labels,
+        } => {
+            let repo = repo_of(&repo)?;
+            let backend = hub.backend(&repo.host).ok_or("no account for this host")?;
+            let edit = if labels.trim().is_empty() {
+                None
+            } else {
+                // `bug docs` means add both, the same grammar as the Labels button
+                let text: Vec<String> = labels
+                    .split(|c: char| c == ',' || c.is_whitespace())
+                    .filter(|l| !l.is_empty())
+                    .map(|l| format!("+{}", l.trim_start_matches('+')))
+                    .collect();
+                Some(gitkraft_hub::labels::parse(&text.join(" "))?)
+            };
+            let issue = backend
+                .create_issue(&repo, &title, &body)
+                .await
+                .map_err(|e| e.to_string())?;
+            let mut note = format!("opened #{}", issue.number);
+            if let Some(e) = edit
+                && let Err(err) = backend
+                    .edit_labels(&repo, ItemKind::Issue, issue.number, &e.add, &e.remove)
+                    .await
+            {
+                note = format!("{note}, but the labels failed: {err}");
+            }
+            Ok((
+                note,
+                format!(
+                    "/issue?repo={}&n={}",
+                    gitkraft_platforms::platform::url_encode(&repo.key()),
+                    issue.number
+                ),
+            ))
+        }
+        ActionRequest::NewPr {
+            repo,
+            title,
+            body,
+            head,
+            base,
+            draft,
+        } => {
+            let repo = repo_of(&repo)?;
+            let backend = hub.backend(&repo.host).ok_or("no account for this host")?;
+            let pr = backend
+                .create_pull_request(
+                    &repo,
+                    &gitkraft_platforms::model::NewPullRequest {
+                        title,
+                        body,
+                        head: head.trim().to_string(),
+                        base: base.trim().to_string(),
+                        draft,
+                    },
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok((
+                format!("opened #{}", pr.number),
+                format!(
+                    "/pr?repo={}&n={}",
+                    gitkraft_platforms::platform::url_encode(&repo.key()),
+                    pr.number
+                ),
+            ))
+        }
+        _ => Err("unexpected action".into()),
+    }
 }
 
 /// Plans (as `gitkraft-tui clone` and the GUI do) and runs a clone; the new checkout.
@@ -650,7 +771,10 @@ async fn perform_inner(session: &Session, req: ActionRequest) -> Result<String, 
                 .await
                 .map(|()| format!("labels of #{number} changed"))
         }
-        ActionRequest::Git { .. } | ActionRequest::Clone { .. } => {
+        ActionRequest::Git { .. }
+        | ActionRequest::Clone { .. }
+        | ActionRequest::NewIssue { .. }
+        | ActionRequest::NewPr { .. } => {
             return Err("unexpected action".into());
         }
         ActionRequest::Rerun {

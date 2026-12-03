@@ -188,6 +188,43 @@ impl<C: HttpClient> Backend<C> {
         }
     }
 
+    /// Opens an issue (labels go on afterwards through [`Self::edit_labels`]: Gitea wants ids at
+    /// creation, GitHub names).
+    pub async fn create_issue(&self, repo: &RepoId, title: &str, body: &str) -> Result<Issue> {
+        if title.trim().is_empty() {
+            return Err(PlatformError::Unsupported("an issue needs a title"));
+        }
+        match self {
+            Self::GitHubLike(b) => b.create_issue(repo, title.trim(), body).await,
+            Self::GitLab(b) => b.create_issue(repo, title.trim(), body).await,
+        }
+    }
+
+    /// Opens a pull (merge) request from `new.head` into `new.base`.
+    pub async fn create_pull_request(
+        &self,
+        repo: &RepoId,
+        new: &crate::model::NewPullRequest,
+    ) -> Result<PullRequest> {
+        if new.title.trim().is_empty() {
+            return Err(PlatformError::Unsupported("a pull request needs a title"));
+        }
+        if new.head.trim().is_empty() || new.base.trim().is_empty() {
+            return Err(PlatformError::Unsupported(
+                "a pull request needs a source and a target branch",
+            ));
+        }
+        if new.head == new.base {
+            return Err(PlatformError::Unsupported(
+                "source and target branch are the same",
+            ));
+        }
+        match self {
+            Self::GitHubLike(b) => b.create_pull_request(repo, new).await,
+            Self::GitLab(b) => b.create_pull_request(repo, new).await,
+        }
+    }
+
     /// Every repository the account can see, private ones included.
     pub async fn list_repositories(&self) -> Result<Vec<crate::model::RepoInfo>> {
         match self {

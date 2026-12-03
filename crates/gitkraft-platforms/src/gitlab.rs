@@ -11,8 +11,8 @@ use crate::http::{HttpClient, Method};
 use crate::model::{
     ActivityDay, ActivityEntry, ActivityKind, Capabilities, ChecksState, Comment, DayActivity,
     Issue, ItemState, Label, ListQuery, MergeMethod, MergeOptions, MergeOutcome, MergeTiming,
-    Notification, NotificationReason, PullRequest, RepoInfo, Review, ReviewVerdict, StateFilter,
-    SubjectKind, UpdateStyle, User,
+    NewPullRequest, Notification, NotificationReason, PullRequest, RepoInfo, Review, ReviewVerdict,
+    StateFilter, SubjectKind, UpdateStyle, User,
 };
 use crate::platform::{RepoId, url_encode};
 use gitkraft_settings::dashboard::Involvement;
@@ -269,6 +269,45 @@ impl<C: HttpClient> GitLab<C> {
             )
             .await
             .map(|_| ())
+    }
+
+    pub(crate) async fn create_issue(
+        &self,
+        repo: &RepoId,
+        title: &str,
+        body: &str,
+    ) -> Result<Issue> {
+        let res = self
+            .api
+            .post_json(
+                &format!("{}/issues", project(repo)),
+                &json!({ "title": title, "description": body }),
+            )
+            .await?;
+        Ok(crate::api::parse::<IssueDto>(&res)?.into_model(repo))
+    }
+
+    pub(crate) async fn create_pull_request(
+        &self,
+        repo: &RepoId,
+        new: &NewPullRequest,
+    ) -> Result<PullRequest> {
+        let title = if new.draft {
+            format!("Draft: {}", new.title)
+        } else {
+            new.title.clone()
+        };
+        let res = self
+            .api
+            .post_json(
+                &format!("{}/merge_requests", project(repo)),
+                &json!({
+                    "title": title, "description": new.body,
+                    "source_branch": new.head, "target_branch": new.base,
+                }),
+            )
+            .await?;
+        Ok(crate::api::parse::<MrDto>(&res)?.into_model(repo))
     }
 
     /// Every project the token's user is a member of, private and internal ones included.

@@ -517,6 +517,26 @@ pub fn push_report(branch: &str, results: &[PushResult]) -> (String, bool) {
     (out, results.iter().all(|r| r.outcome.is_ok()))
 }
 
+/// `(current branch, likely target branch)` of the checkout containing `dir`, for a new pull
+/// request: the target is the first of `main`, `master`, `trunk`, `develop` that exists locally.
+/// Outside a checkout the current branch is empty and the target `main`.
+#[must_use]
+pub fn branch_guess(dir: &Path) -> (String, String) {
+    let Ok(repo) = git2::Repository::discover(dir) else {
+        return (String::new(), "main".into());
+    };
+    let head = repo
+        .head()
+        .ok()
+        .and_then(|h| h.shorthand().ok().map(str::to_string))
+        .unwrap_or_default();
+    let base = ["main", "master", "trunk", "develop"]
+        .into_iter()
+        .find(|b| repo.find_branch(b, git2::BranchType::Local).is_ok())
+        .unwrap_or("main");
+    (head, base.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -698,6 +718,26 @@ mod tests {
         let refs: Vec<&git2::Commit> = parents.iter().collect();
         repo.commit(Some("HEAD"), &sig, &sig, msg, &tree, &refs)
             .expect("commit")
+    }
+
+    #[test]
+    fn a_new_pull_request_starts_from_the_current_branch_into_the_trunk() {
+        let none = tempfile::tempdir().expect("tmp");
+        assert_eq!(branch_guess(none.path()), (String::new(), "main".into()));
+        let dir = tempfile::tempdir().expect("tmp");
+        let repo = git2::Repository::init(dir.path()).expect("init");
+        let c = commit(&repo, "one", None);
+        let commit = repo.find_commit(c).expect("c");
+        repo.branch("trunk", &commit, true).expect("trunk");
+        repo.branch("feat/x", &commit, true).expect("feat");
+        repo.set_head("refs/heads/feat/x").expect("head");
+        // whatever the machine calls the first branch, only `trunk` may be left of the candidates
+        for name in ["main", "master"] {
+            if let Ok(mut b) = repo.find_branch(name, git2::BranchType::Local) {
+                b.delete().expect("delete");
+            }
+        }
+        assert_eq!(branch_guess(dir.path()), ("feat/x".into(), "trunk".into()));
     }
 
     #[test]

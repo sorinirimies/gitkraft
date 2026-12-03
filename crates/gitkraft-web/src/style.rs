@@ -8,7 +8,7 @@ html{background:var(--bg)}body{background-image:var(--gk-mesh,none);background-a
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 header.top{background:color-mix(in srgb,var(--surface) var(--gk-surf,100%),transparent);border-bottom:1px solid var(--border);padding:0 16px;display:flex;gap:4px;align-items:center;position:sticky;top:0;z-index:5}
 header.top .brand{font-weight:700;margin-right:12px;color:var(--accent)}
-nav{flex:1 1 auto;min-width:0;display:flex;flex-wrap:wrap}
+nav{flex:1 1 auto;min-width:0;display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}nav::-webkit-scrollbar{display:none}
 nav a{display:inline-block;padding:10px 10px;white-space:nowrap;color:var(--text2);border-bottom:2px solid transparent;text-transform:var(--upper,none);letter-spacing:var(--dodai-tracking,normal)}
 nav a.on{color:var(--text);border-bottom-color:var(--accent)}
 nav a.bell{margin-left:auto}
@@ -68,6 +68,25 @@ svg.g .e4{stroke:#e66100}svg.g .n4{fill:#e66100}svg.g .e5{stroke:#33b2c9}svg.g .
 table.blame td{padding:0 8px;vertical-align:top;white-space:nowrap}table.blame td pre{margin:0;font:12px/18px var(--mono,ui-monospace,monospace)}table.blame tr.run td{border-top:1px solid var(--border)}table.commits td{padding:0 8px;vertical-align:middle;height:26px}table.commits td.gcell{padding:0 4px 0 0;width:1%}table.commits tr.sel td{background:var(--sel)}
 .ref{display:inline-block;padding:0 6px;margin-left:4px;border:1px solid var(--border);border-radius:999px;font-size:11px;color:var(--text2)}
 .ref.head{color:var(--accent);border-color:var(--accent)}.ref.local{color:var(--ok);border-color:var(--ok)}.ref.remote{color:var(--warn);border-color:var(--warn)}
+.head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:6px}.head h1{margin:0}.grow{flex:1 1 auto}
+.head .btn.primary{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+.chip{display:inline-block;padding:0 8px;margin-left:6px;border-radius:999px;font-size:11px;line-height:18px;color:var(--text);border:1px solid var(--c,var(--border));background:color-mix(in srgb,var(--c,var(--border)) 22%,transparent);vertical-align:1px}
+.fact{display:inline-block;margin-left:8px;font-size:12px;color:var(--muted);white-space:nowrap}
+input.filter{width:100%;margin:4px 0 8px;padding:8px 12px}
+table.list tr.item.sel td{background:var(--sel)}table.list tr.item.sel td:first-child{box-shadow:inset 3px 0 var(--accent)}
+table.list a.title{font-weight:600}
+.form{display:grid;gap:12px;max-width:820px}.form label{display:grid;gap:4px;color:var(--text2);font-size:13px}
+.form input[type=text],.form select{width:100%;padding:8px 10px}.form textarea{min-height:220px;font-family:var(--dodai-font-mono,ui-monospace,monospace)}
+.form .row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.md{line-height:1.6}.md h3,.md h4,.md h5,.md h6{margin:14px 0 6px}.md p{margin:8px 0}.md ul,.md ol{margin:6px 0 6px 22px;padding:0}
+.md code{font:12px ui-monospace,Menlo,monospace;background:var(--sel);padding:1px 5px;border-radius:4px}
+.md pre.code{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:8px 0;overflow:auto}
+.md blockquote{margin:8px 0;padding:0 12px;border-left:3px solid var(--border);color:var(--text2)}.md hr{border:0;border-top:1px solid var(--border)}
+.review{display:inline-flex;gap:6px;align-items:center;margin:2px 10px 2px 0}
+.mergebox{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.mergebox .why{flex:1 1 220px}
+details.more{display:inline-block}details.more>summary{list-style:none;cursor:pointer;display:inline-block;padding:5px 12px;border:var(--bw,1px) solid var(--border);border-radius:var(--r,6px);background:var(--surface)}
+details.more[open]>summary{border-color:var(--accent)}details.more .pop{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+@media(max-width:720px){main{padding:12px 10px 40px}header.top{padding:0 8px}nav a{padding:8px 6px}.form .row2{grid-template-columns:1fr}.head .btn{flex:1 1 auto;text-align:center}}
 .note{padding:6px 10px;border-radius:6px;background:var(--sel);margin:8px 0}
 "#;
 
@@ -227,6 +246,37 @@ function gkLineComment(e,box){
   const t=prompt('Comment on '+l.dataset.at);
   if(!t||!t.trim())return;
   const p=JSON.parse(box.dataset.lineAct);p.line=Number(l.dataset.l);p.body=t;act(p);
+}
+/* List: type to filter, j/k to move, Enter to open, "/" to jump to the filter. */
+(function(){
+  const list=document.getElementById('gk-list');if(!list)return;
+  const rows=()=>[...list.querySelectorAll('tr.item')].filter(r=>!r.hidden);
+  let at=-1;
+  const mark=()=>{list.querySelectorAll('tr.item.sel').forEach(r=>r.classList.remove('sel'));const r=rows()[at];if(r){r.classList.add('sel');r.scrollIntoView({block:'nearest'});}};
+  const box=document.getElementById('gk-filter'),count=document.getElementById('gk-count');
+  if(box)box.addEventListener('input',()=>{
+    const q=box.value.toLowerCase().trim();
+    list.querySelectorAll('tr.item').forEach(r=>{r.hidden=q&&!r.textContent.toLowerCase().includes(q);});
+    at=-1;mark();if(count)count.textContent=rows().length+' of '+list.querySelectorAll('tr.item').length+' items';
+  });
+  document.addEventListener('keydown',e=>{
+    const t=e.target,typing=t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||t.isContentEditable);
+    if(e.metaKey||e.ctrlKey||e.altKey)return;
+    if(typing){if(t===box&&(e.key==='ArrowDown'||e.key==='Enter')){e.preventDefault();box.blur();at=Math.max(at,0);mark();if(e.key==='Enter'){const a=rows()[at]&&rows()[at].querySelector('a.title');if(a)location.href=a.href;}}return;}
+    if(e.key==='/'&&box){e.preventDefault();e.stopImmediatePropagation();box.focus();box.select();}
+    else if(e.key==='j'){at=Math.min(at+1,rows().length-1);mark();}
+    else if(e.key==='k'){at=Math.max(at-1,0);mark();}
+    else if((e.key==='Enter'||e.key==='o')&&at>=0){const a=rows()[at].querySelector('a.title');if(a)location.href=a.href;}
+    else if(e.key==='n'){location.href='/new?kind=issue';}
+  },true);
+})();
+function gkCreate(f){
+  const v=n=>f.elements[n]?f.elements[n].value.trim():'';
+  const p={action:f.dataset.kind==='pr'?'new_pr':'new_issue',repo:v('repo'),title:v('title'),body:f.elements.body.value};
+  if(f.dataset.kind==='pr'){p.head=v('head');p.base=v('base');p.draft=!!f.elements.draft.checked;}else{p.labels=v('labels');}
+  const b=f.querySelector('button[type=submit]');b.disabled=true;b.textContent='Creating…';
+  act(p).finally(()=>{b.disabled=false;b.textContent='Create';});
+  return false;
 }
 function actBtn(b){
   const p=JSON.parse(b.dataset.act);

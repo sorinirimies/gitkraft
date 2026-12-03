@@ -193,6 +193,21 @@ pub struct Review {
     pub submitted_at: Option<DateTime<Utc>>,
 }
 
+/// What opening a pull (merge) request needs.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NewPullRequest {
+    /// Title.
+    pub title: String,
+    /// Markdown description.
+    pub body: String,
+    /// Branch with the changes.
+    pub head: String,
+    /// Branch they go into.
+    pub base: String,
+    /// Open it as a draft.
+    pub draft: bool,
+}
+
 /// How to merge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MergeMethod {
