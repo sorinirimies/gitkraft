@@ -663,3 +663,32 @@ pub struct Board {
     #[serde(default)]
     pub field_id: Option<String>,
 }
+
+/// A conversation on one line of a pull request's diff: the comments, in order, and whether it
+/// was resolved.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ReviewThread {
+    /// Platform id of the thread (GitHub node id, GitLab discussion id, Gitea `path:side:line`).
+    pub id: String,
+    /// The file.
+    pub path: String,
+    /// The line in the version `side` names; `None` when the code it was on is gone.
+    pub line: Option<u32>,
+    /// New or old version of the file.
+    pub side: crate::diffpos::Side,
+    /// Marked as resolved.
+    pub resolved: bool,
+    /// The diff changed under it since it was written.
+    pub outdated: bool,
+    /// The comments, oldest first.
+    pub comments: Vec<Comment>,
+}
+
+/// One comment of a review that is sent in one piece with its verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftComment {
+    /// Where it goes.
+    pub at: crate::diffpos::Anchor,
+    /// Markdown body.
+    pub body: String,
+}

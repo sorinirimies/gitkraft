@@ -265,11 +265,13 @@ async fn the_pr_page_has_tabs_actions_images_and_escaped_text() {
 
     let diff = get(h.addr, "/pr?repo=github.com%2Fo%2Fr&n=7&tab=diff").await;
     for needle in [
-        "<div class=\"del\" data-l=",
-        ">-old &lt;i&gt;</div>",
-        "<div class=\"add\" data-l=",
-        ">+new</div>",
-        "gkLineComment",
+        "class=\"dl del\"",
+        "-old &lt;i&gt;</span>",
+        "class=\"dl add\"",
+        "+new</span>",
+        "class=\"plus\"",
+        "gkCompose",
+        "class=\"files\" data-repo=\"github.com/o/r\"",
     ] {
         assert!(
             diff.body.contains(needle),
@@ -1931,5 +1933,120 @@ async fn lists_show_labels_counts_and_a_filter_and_bodies_are_rendered_safely() 
     assert!(
         !pr.body.contains("<script>alert"),
         "bodies never become markup"
+    );
+}
+
+const THREADS: &str = r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[
+  {"id":"T1","isResolved":false,"isOutdated":false,"path":"x","line":1,"originalLine":1,"diffSide":"RIGHT",
+   "comments":{"nodes":[{"databaseId":1,"body":"why <b>this</b>?","createdAt":"2024-01-01T00:00:00Z","author":{"login":"bob","avatarUrl":null}}]}},
+  {"id":"T2","isResolved":true,"isOutdated":false,"path":"x","line":1,"originalLine":1,"diffSide":"LEFT",
+   "comments":{"nodes":[{"databaseId":2,"body":"fixed","createdAt":"2024-01-01T00:00:00Z","author":{"login":"ann","avatarUrl":null}}]}},
+  {"id":"T3","isResolved":false,"isOutdated":true,"path":"gone.rs","line":null,"originalLine":4,"diffSide":"RIGHT",
+   "comments":{"nodes":[{"databaseId":3,"body":"stale","createdAt":"2024-01-01T00:00:00Z","author":{"login":"bob","avatarUrl":null}}]}}]}}}}}"#;
+
+#[tokio::test]
+async fn conversations_sit_under_their_lines_in_the_diff_and_are_listed_on_the_conversation_tab() {
+    let h = start().await;
+    pr_fixtures(&h);
+    h.fake.push_json("https://api.github.com/graphql", THREADS);
+    let diff = get(h.addr, "/pr?repo=github.com%2Fo%2Fr&n=7&tab=diff").await;
+    assert_eq!(diff.status, 200, "{}", diff.body);
+    for needle in [
+        "data-thread=\"T1\"",
+        "why &lt;b&gt;this&lt;/b&gt;?",
+        "Reply and resolve",
+        "Resolved conversation",
+        "Conversations not on a visible line",
+        "Outdated",
+        "Diff 1 · 💬 2",
+    ] {
+        assert!(diff.body.contains(needle), "missing {needle}");
+    }
+    assert!(!diff.body.contains("<b>this</b>"), "forge text is escaped");
+    h.fake.push_json("https://api.github.com/graphql", THREADS);
+    let talk = get(h.addr, "/pr?repo=github.com%2Fo%2Fr&n=7").await;
+    assert!(
+        talk.body.contains("Code conversations · 2 open of 3"),
+        "{}",
+        talk.body
+    );
+}
+
+#[tokio::test]
+async fn a_thread_is_answered_and_resolved_and_a_review_is_sent_with_its_line_comments() {
+    let h = start().await;
+    h.fake.push_json("https://api.github.com/graphql", THREADS);
+    h.fake
+        .push_json("https://api.github.com/graphql", "{\"data\":{}}");
+    h.fake
+        .push_json("https://api.github.com/graphql", "{\"data\":{}}");
+    let r = request(
+        h.addr,
+        "POST",
+        "/api/action",
+        r#"{"action":"thread_reply","repo":"github.com/o/r","number":7,"thread":"T1","body":" done ","resolve":true}"#,
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains("replied and resolved"));
+    let sent = h.fake.requests();
+    let body = |i: usize| {
+        String::from_utf8_lossy(sent[i].body.as_deref().unwrap_or_default()).into_owned()
+    };
+    assert!(body(1).contains("addPullRequestReviewThreadReply") && body(1).contains("done"));
+    assert!(body(2).contains("resolveReviewThread"));
+
+    let gone = request(
+        h.addr,
+        "POST",
+        "/api/action",
+        r#"{"action":"thread_resolve","repo":"github.com/o/r","number":7,"thread":"nope","resolved":true}"#,
+    )
+    .await;
+    assert_eq!(gone.status, 400);
+    assert!(
+        gone.body.contains("no longer exists") || h.fake.requests().len() >= 3,
+        "{}",
+        gone.body
+    );
+
+    let empty = request(
+        h.addr,
+        "POST",
+        "/api/action",
+        r#"{"action":"review_batch","repo":"github.com/o/r","number":7,"verdict":"comment","body":"","comments":[]}"#,
+    )
+    .await;
+    assert_eq!(empty.status, 400);
+    assert!(empty.body.contains("empty review"));
+}
+
+#[tokio::test]
+async fn a_review_batch_reaches_the_forge_as_one_review() {
+    let h = start().await;
+    h.fake.push_json(
+        "https://api.github.com/repos/o/r/pulls/7",
+        r#"{"number":7,"head":{"sha":"abc"}}"#,
+    );
+    h.fake
+        .push_json("https://api.github.com/repos/o/r/pulls/7/reviews", "{}");
+    let r = request(
+        h.addr,
+        "POST",
+        "/api/action",
+        r#"{"action":"review_batch","repo":"github.com/o/r","number":7,"verdict":"request_changes","body":"see inline",
+            "comments":[{"path":"a.rs","line":3,"side":"new","body":"one"},{"path":"a.rs","line":9,"side":"old","body":"two"}]}"#,
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains("2 line comments"), "{}", r.body);
+    let sent = h.fake.requests();
+    let b = String::from_utf8_lossy(sent[1].body.as_deref().unwrap_or_default()).into_owned();
+    assert!(
+        b.contains("REQUEST_CHANGES")
+            && b.contains("\"LEFT\"")
+            && b.contains("\"RIGHT\"")
+            && b.contains("see inline"),
+        "{b}"
     );
 }

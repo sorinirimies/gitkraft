@@ -10,9 +10,9 @@ use crate::error::{PlatformError, Result};
 use crate::http::{HttpClient, Method};
 use crate::model::{
     ActivityDay, ActivityEntry, ActivityKind, Capabilities, ChecksState, Comment, DayActivity,
-    Issue, ItemState, Label, ListQuery, MergeMethod, MergeOptions, MergeOutcome, MergeTiming,
-    NewPullRequest, Notification, NotificationReason, PullRequest, RepoInfo, Review, ReviewVerdict,
-    StateFilter, SubjectKind, UpdateStyle, User,
+    DraftComment, Issue, ItemState, Label, ListQuery, MergeMethod, MergeOptions, MergeOutcome,
+    MergeTiming, NewPullRequest, Notification, NotificationReason, PullRequest, RepoInfo, Review,
+    ReviewThread, ReviewVerdict, StateFilter, SubjectKind, UpdateStyle, User,
 };
 use crate::platform::{PlatformKind, RepoId};
 use gitkraft_settings::dashboard::Involvement;
@@ -682,6 +682,237 @@ impl<C: HttpClient> GitHubLike<C> {
                 .await
                 .map(|_| ())
         }
+    }
+
+    /// Review threads: GraphQL on GitHub (it alone knows "resolved"), review comments grouped by
+    /// line on Gitea and Forgejo.
+    pub(crate) async fn review_threads(
+        &self,
+        repo: &RepoId,
+        number: u64,
+    ) -> Result<Vec<ReviewThread>> {
+        use crate::diffpos::Side;
+        if self.is_github() {
+            let v = self
+                .graphql(
+                    "query($o: String!, $n: String!, $num: Int!) { repository(owner: $o, name: $n) { pullRequest(number: $num) { reviewThreads(first: 100) { nodes { id isResolved isOutdated path line originalLine diffSide comments(first: 100) { nodes { databaseId body createdAt author { login avatarUrl } } } } } } } }",
+                    &json!({ "o": repo.owner, "n": repo.name, "num": number }),
+                )
+                .await?;
+            let nodes = v["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            return Ok(nodes
+                .iter()
+                .map(|t| ReviewThread {
+                    id: t["id"].as_str().unwrap_or_default().to_string(),
+                    path: t["path"].as_str().unwrap_or_default().to_string(),
+                    line: t["line"]
+                        .as_u64()
+                        .or_else(|| t["originalLine"].as_u64())
+                        .and_then(|n| u32::try_from(n).ok()),
+                    side: if t["diffSide"] == "LEFT" {
+                        Side::Old
+                    } else {
+                        Side::New
+                    },
+                    resolved: t["isResolved"].as_bool().unwrap_or(false),
+                    outdated: t["isOutdated"].as_bool().unwrap_or(false),
+                    comments: t["comments"]["nodes"]
+                        .as_array()
+                        .map(|c| {
+                            c.iter()
+                                .map(|c| Comment {
+                                    id: c["databaseId"].as_u64().unwrap_or_default(),
+                                    author: User {
+                                        login: c["author"]["login"]
+                                            .as_str()
+                                            .unwrap_or("ghost")
+                                            .to_string(),
+                                        avatar_url: c["author"]["avatarUrl"]
+                                            .as_str()
+                                            .map(str::to_string),
+                                    },
+                                    body: c["body"].as_str().unwrap_or_default().to_string(),
+                                    created_at: c["createdAt"]
+                                        .as_str()
+                                        .and_then(|d| d.parse().ok()),
+                                    parent: None,
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                })
+                .collect());
+        }
+        #[derive(Deserialize)]
+        struct R {
+            id: u64,
+        }
+        #[derive(Deserialize)]
+        struct C {
+            id: u64,
+            #[serde(default)]
+            user: Option<UserDto>,
+            #[serde(default)]
+            body: String,
+            #[serde(default)]
+            path: String,
+            #[serde(default)]
+            position: u32,
+            #[serde(default)]
+            original_position: u32,
+            #[serde(default)]
+            created_at: Option<DateTime<Utc>>,
+            #[serde(default)]
+            resolver: Option<serde_json::Value>,
+        }
+        let reviews: Vec<R> = self
+            .api
+            .get(&format!("{}/pulls/{number}/reviews", Self::repo_path(repo)))
+            .await?;
+        let mut threads: Vec<ReviewThread> = Vec::new();
+        for r in reviews {
+            let comments: Vec<C> = self
+                .api
+                .get(&format!(
+                    "{}/pulls/{number}/reviews/{}/comments",
+                    Self::repo_path(repo),
+                    r.id
+                ))
+                .await
+                .unwrap_or_default();
+            for c in comments {
+                let (side, line) = if c.position > 0 {
+                    (Side::New, c.position)
+                } else {
+                    (Side::Old, c.original_position)
+                };
+                let id = format!("{}:{}:{line}", c.path, u8::from(side == Side::Old));
+                let comment = Comment {
+                    id: c.id,
+                    author: c.user.map(Into::into).unwrap_or_default(),
+                    body: c.body,
+                    created_at: c.created_at,
+                    parent: None,
+                };
+                let resolved = c.resolver.is_some_and(|v| !v.is_null());
+                match threads.iter_mut().find(|t| t.id == id) {
+                    Some(t) => t.comments.push(comment),
+                    None => threads.push(ReviewThread {
+                        id,
+                        path: c.path,
+                        line: Some(line),
+                        side,
+                        resolved,
+                        outdated: false,
+                        comments: vec![comment],
+                    }),
+                }
+            }
+        }
+        for t in &mut threads {
+            t.comments.sort_by_key(|c| c.created_at);
+        }
+        Ok(threads)
+    }
+
+    /// Answers in a thread. Gitea has no reply endpoint: the answer is a comment on the same line.
+    pub(crate) async fn reply_in_thread(
+        &self,
+        repo: &RepoId,
+        number: u64,
+        thread: &ReviewThread,
+        body: &str,
+    ) -> Result<()> {
+        if self.is_github() {
+            return self
+                .graphql(
+                    "mutation($t: ID!, $b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $t, body: $b}) { clientMutationId } }",
+                    &json!({ "t": thread.id, "b": body }),
+                )
+                .await
+                .map(|_| ());
+        }
+        let line = thread.line.ok_or(PlatformError::Unsupported(
+            "answering a thread whose line is gone",
+        ))?;
+        let at = crate::diffpos::Anchor {
+            path: thread.path.clone(),
+            line,
+            side: thread.side,
+        };
+        self.comment_on_line(repo, number, &at, body).await
+    }
+
+    pub(crate) async fn set_thread_resolved(
+        &self,
+        thread: &ReviewThread,
+        resolved: bool,
+    ) -> Result<()> {
+        if !self.is_github() {
+            return Err(PlatformError::Unsupported(
+                "resolving a conversation on Gitea and Forgejo (their API has no such call)",
+            ));
+        }
+        let q = if resolved {
+            "mutation($t: ID!) { resolveReviewThread(input: {threadId: $t}) { clientMutationId } }"
+        } else {
+            "mutation($t: ID!) { unresolveReviewThread(input: {threadId: $t}) { clientMutationId } }"
+        };
+        self.graphql(q, &json!({ "t": thread.id }))
+            .await
+            .map(|_| ())
+    }
+
+    /// A review with its inline comments, sent in one piece.
+    pub(crate) async fn submit_review_with_comments(
+        &self,
+        repo: &RepoId,
+        number: u64,
+        verdict: ReviewVerdict,
+        body: &str,
+        comments: &[DraftComment],
+    ) -> Result<()> {
+        use crate::diffpos::Side;
+        let event = match verdict {
+            ReviewVerdict::Approve => "APPROVE",
+            ReviewVerdict::RequestChanges => "REQUEST_CHANGES",
+            ReviewVerdict::Comment => "COMMENT",
+        };
+        let pr: PullDto = self
+            .api
+            .get(&format!("{}/pulls/{number}", Self::repo_path(repo)))
+            .await?;
+        let sha = pr.head.and_then(|h| h.sha);
+        let list: Vec<serde_json::Value> = comments
+            .iter()
+            .map(|c| {
+                if self.is_github() {
+                    json!({ "path": c.at.path, "body": c.body, "line": c.at.line,
+                            "side": if c.at.side == Side::Old { "LEFT" } else { "RIGHT" } })
+                } else {
+                    let key = if c.at.side == Side::Old {
+                        "old_position"
+                    } else {
+                        "new_position"
+                    };
+                    json!({ "path": c.at.path, "body": c.body, (key): c.at.line })
+                }
+            })
+            .collect();
+        let mut payload = json!({ "event": event, "body": body, "comments": list });
+        if let Some(sha) = sha {
+            payload["commit_id"] = json!(sha);
+        }
+        self.api
+            .post_json(
+                &format!("{}/pulls/{number}/reviews", Self::repo_path(repo)),
+                &payload,
+            )
+            .await
+            .map(|_| ())
     }
 
     pub(crate) async fn notifications(&self) -> Result<Vec<Notification>> {

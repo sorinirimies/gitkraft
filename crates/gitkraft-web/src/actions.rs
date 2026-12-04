@@ -20,6 +20,36 @@ pub enum Kind {
     Issue,
 }
 
+/// The thread the page named, looked up on the forge so the page cannot point at a made-up one.
+async fn find_thread<C: gitkraft_platforms::HttpClient>(
+    backend: &gitkraft_platforms::Backend<C>,
+    repo: &RepoId,
+    number: u64,
+    id: &str,
+) -> Result<gitkraft_platforms::model::ReviewThread, String> {
+    backend
+        .review_threads(repo, number)
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|t| t.id == id)
+        .ok_or_else(|| "that conversation no longer exists: reload the page".to_string())
+}
+
+/// One line comment of a review that is sent in one piece.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct BatchComment {
+    /// The file.
+    pub path: String,
+    /// Line in the version `side` names.
+    pub line: u32,
+    /// `old` for a removed line, anything else for the new version.
+    #[serde(default)]
+    pub side: String,
+    /// The comment.
+    pub body: String,
+}
+
 /// One action of the page.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -84,6 +114,45 @@ pub enum ActionRequest {
         line: usize,
         /// The comment.
         body: String,
+    },
+    /// Answer a conversation on a line of a pull request.
+    ThreadReply {
+        /// `host/owner/name`.
+        repo: String,
+        /// Number.
+        number: u64,
+        /// Id of the thread, as the forge gave it.
+        thread: String,
+        /// The answer.
+        body: String,
+        /// Resolve the conversation after answering.
+        #[serde(default)]
+        resolve: bool,
+    },
+    /// Resolve a conversation, or open it again.
+    ThreadResolve {
+        /// `host/owner/name`.
+        repo: String,
+        /// Number.
+        number: u64,
+        /// Id of the thread.
+        thread: String,
+        /// `true` resolves, `false` reopens.
+        resolved: bool,
+    },
+    /// Send a review: a verdict, a note and every line comment collected for it.
+    ReviewBatch {
+        /// `host/owner/name`.
+        repo: String,
+        /// Number.
+        number: u64,
+        /// `approve`, `request_changes` or `comment`.
+        verdict: String,
+        /// Note.
+        #[serde(default)]
+        body: String,
+        /// The line comments.
+        comments: Vec<BatchComment>,
     },
     /// Comment on a GitHub discussion.
     DiscussionComment {
@@ -577,6 +646,100 @@ async fn perform_inner(session: &Session, req: ActionRequest) -> Result<String, 
                 .comment_on_line(&repo, number, &anchor, body.trim())
                 .await
                 .map(|()| format!("commented on {}:{}", anchor.path, anchor.line))
+        }
+        ActionRequest::ThreadReply {
+            repo,
+            number,
+            thread,
+            body,
+            resolve,
+        } => {
+            if body.trim().is_empty() {
+                return Err("a reply needs some text".into());
+            }
+            let repo = repo_of(&repo)?;
+            let backend = hub.backend(&repo.host).ok_or("no account for this host")?;
+            let t = find_thread(backend, &repo, number, &thread).await?;
+            backend
+                .reply_in_thread(&repo, number, &t, body.trim())
+                .await
+                .map_err(|e| e.to_string())?;
+            let out = if resolve {
+                backend
+                    .set_thread_resolved(&repo, number, &t, true)
+                    .await
+                    .map(|()| "replied and resolved".to_string())
+                    .map_err(|e| format!("answered, but resolving failed: {e}"))
+            } else {
+                Ok("replied".to_string())
+            };
+            session.invalidate();
+            return out;
+        }
+        ActionRequest::ThreadResolve {
+            repo,
+            number,
+            thread,
+            resolved,
+        } => {
+            let repo = repo_of(&repo)?;
+            let backend = hub.backend(&repo.host).ok_or("no account for this host")?;
+            let t = find_thread(backend, &repo, number, &thread).await?;
+            let out = backend
+                .set_thread_resolved(&repo, number, &t, resolved)
+                .await
+                .map(|()| if resolved { "resolved" } else { "reopened" }.to_string())
+                .map_err(|e| e.to_string());
+            session.invalidate();
+            return out;
+        }
+        ActionRequest::ReviewBatch {
+            repo,
+            number,
+            verdict,
+            body,
+            comments,
+        } => {
+            let repo = repo_of(&repo)?;
+            let backend = hub.backend(&repo.host).ok_or("no account for this host")?;
+            let verdict = args::verdict(&verdict)?;
+            if verdict == ReviewVerdict::RequestChanges
+                && body.trim().is_empty()
+                && comments.is_empty()
+            {
+                return Err("requesting changes needs a note or a comment".into());
+            }
+            if verdict == ReviewVerdict::Comment && body.trim().is_empty() && comments.is_empty() {
+                return Err("an empty review: add a note or a line comment".into());
+            }
+            let n = comments.len();
+            let drafts: Vec<gitkraft_platforms::model::DraftComment> = comments
+                .into_iter()
+                .map(|c| gitkraft_platforms::model::DraftComment {
+                    at: gitkraft_platforms::diffpos::Anchor {
+                        path: c.path,
+                        line: c.line,
+                        side: if c.side == "old" {
+                            gitkraft_platforms::diffpos::Side::Old
+                        } else {
+                            gitkraft_platforms::diffpos::Side::New
+                        },
+                    },
+                    body: c.body.trim().to_string(),
+                })
+                .collect();
+            let out = backend
+                .submit_review_with_comments(&repo, number, verdict, body.trim(), &drafts)
+                .await
+                .map(|()| {
+                    format!(
+                        "review sent with {n} line comment{}",
+                        if n == 1 { "" } else { "s" }
+                    )
+                })
+                .map_err(|e| e.to_string());
+            session.invalidate();
+            return out;
         }
         ActionRequest::DiscussionComment { repo, number, body } => {
             if body.trim().is_empty() {

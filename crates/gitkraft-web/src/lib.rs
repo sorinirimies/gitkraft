@@ -19,6 +19,7 @@ pub mod local;
 pub mod markdown;
 pub mod pages;
 pub mod render;
+pub mod review;
 pub mod session;
 pub mod style;
 

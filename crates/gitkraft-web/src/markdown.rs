@@ -29,7 +29,13 @@ pub fn to_html(md: &str) -> String {
                 code.push_str(&esc(inner));
                 code.push('\n');
             }
-            out.push_str(&format!("<pre class=\"code\">{code}</pre>"));
+            if t.trim_start_matches(['`', '~']).trim() == "suggestion" {
+                out.push_str(&format!(
+                    "<div class=\"sugg\"><div class=\"sugglabel\">Suggested change</div><pre class=\"code\">{code}</pre></div>"
+                ));
+            } else {
+                out.push_str(&format!("<pre class=\"code\">{code}</pre>"));
+            }
             continue;
         }
         if let Some(q) = t.strip_prefix('>') {
@@ -281,6 +287,16 @@ mod tests {
         let h = to_html("<script>alert(1)</script> <img src=x onerror=y>");
         assert!(!h.contains("<script>") && !h.contains("<img"), "{h}");
         assert!(h.contains("&lt;script&gt;"));
+    }
+
+    #[test]
+    fn a_suggestion_block_is_labelled_and_still_escaped() {
+        let h = to_html("```suggestion\nlet a = <b>;\n```");
+        assert!(
+            h.contains("Suggested change") && h.contains("&lt;b&gt;"),
+            "{h}"
+        );
+        assert!(!to_html("```rust\nx\n```").contains("Suggested change"));
     }
 
     #[test]

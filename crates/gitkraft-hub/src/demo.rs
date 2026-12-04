@@ -220,6 +220,22 @@ fn seed(fake: &FakeClient) {
         "diff --git a/src/tray.rs b/src/tray.rs\n--- a/src/tray.rs\n+++ b/src/tray.rs\n@@ -10,6 +10,9 @@ pub fn start() -> bool {\n     if cfg!(test) {\n         return false;\n     }\n+    if !host_available() {\n+        return false;\n+    }\n     imp::start()\n }\n");
 }
 
+/// Two conversations on the demo pull request: an open one on a new line, a resolved one on an old line.
+fn demo_threads() -> serde_json::Value {
+    json!({"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": [
+        {"id": "demo-1", "isResolved": false, "isOutdated": false, "path": "src/tray.rs",
+         "line": 13, "originalLine": 13, "diffSide": "RIGHT", "comments": {"nodes": [
+            {"databaseId": 11, "body": "Should this log a hint when there is no tray?\n\n```suggestion\n        log::info!(\"no tray host\");\n        return false;\n```",
+             "createdAt": ago(26), "author": {"login": "linus", "avatarUrl": null}},
+            {"databaseId": 12, "body": "Yes, added in the next commit.",
+             "createdAt": ago(25), "author": {"login": "grace", "avatarUrl": null}}]}},
+        {"id": "demo-2", "isResolved": true, "isOutdated": false, "path": "src/tray.rs",
+         "line": 10, "originalLine": 10, "diffSide": "RIGHT", "comments": {"nodes": [
+            {"databaseId": 13, "body": "Nit: `cfg!(test)` first keeps tests off the real tray.",
+             "createdAt": ago(20), "author": {"login": "margaret", "avatarUrl": null}}]}}
+    ]}}}}})
+}
+
 /// The demo's GitHub GraphQL: the contribution calendar for the calendar query, and for a day
 /// query (`from` in the variables) what the calendar says was done that day.
 fn graphql_answer(
@@ -232,6 +248,16 @@ fn graphql_answer(
         .and_then(|b| serde_json::from_slice(b).ok())
         .unwrap_or_default();
     let from = body["variables"]["from"].as_str().unwrap_or_default();
+    if body["query"]
+        .as_str()
+        .is_some_and(|q| q.contains("reviewThreads"))
+    {
+        return gitkraft_platforms::http::Response {
+            status: 200,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: demo_threads().to_string().into_bytes(),
+        };
+    }
     let reply = match from.get(..10) {
         None => calendar.clone(),
         Some(date) => day_reply(calendar, date),

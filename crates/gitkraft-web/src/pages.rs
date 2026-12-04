@@ -77,7 +77,7 @@ fn item_href(path: &str, repo: &RepoId, number: u64) -> String {
     format!("{path}?repo={}&n={number}", url_encode(&repo.key()))
 }
 
-fn ago(dt: Option<chrono::DateTime<Utc>>) -> String {
+pub(crate) fn ago(dt: Option<chrono::DateTime<Utc>>) -> String {
     dt.map(gitkraft_core_relative).unwrap_or_default()
 }
 
@@ -634,30 +634,48 @@ async fn pull_request(cx: &Cx) -> Result<impl View> {
         .lines()
         .filter(|l| l.starts_with("diff --git "))
         .count();
-    // Each line with where a comment on it lands (`path:line`, empty for headers); a click on such
-    // a line asks for the comment and sends its index, which the server maps again.
-    let at = gitkraft_platforms::diffpos::positions(&detail.diff);
-    let mut diff: Vec<(&'static str, String, String)> = detail
-        .diff
-        .lines()
-        .take(DIFF_LINES)
-        .enumerate()
-        .map(|(i, l)| {
-            let anchor = at
-                .get(i)
-                .and_then(gitkraft_platforms::diffpos::DiffPos::anchor)
-                .map(|a| format!("{}:{}", a.path, a.line))
-                .unwrap_or_default();
-            (diff_class(l), l.to_string(), anchor)
-        })
+    // The conversations of the forge, then the diff with each under its line. A forge that cannot
+    // list them leaves the diff as it was, with a note.
+    let (threads, thread_note) = match session.hub().backend(&repo.host) {
+        Some(b) => match b.review_threads(&repo, number).await {
+            Ok(t) => (t, None),
+            Err(e) => (
+                Vec::new(),
+                Some(format!("Conversations on lines could not be loaded: {e}")),
+            ),
+        },
+        None => (Vec::new(), None),
+    };
+    let laid = crate::review::diff_html(&detail.diff, &threads, DIFF_LINES, &ago);
+    let cut = detail.diff.lines().count() > DIFF_LINES;
+    let open_threads = threads.iter().filter(|t| !t.resolved).count();
+    let loose_html: String = laid
+        .loose
+        .iter()
+        .map(|&i| crate::review::thread_html(&threads[i], i, &ago, true))
         .collect();
-    if detail.diff.lines().count() > DIFF_LINES {
-        diff.push((
-            "hunk",
-            format!("… diff cut after {DIFF_LINES} lines"),
-            String::new(),
-        ));
-    }
+    let all_threads_html: String = threads
+        .iter()
+        .enumerate()
+        .map(|(i, t)| crate::review::thread_html(t, i, &ago, true))
+        .collect();
+    let diff_html = format!(
+        "{}<div class=\"files\" data-repo=\"{}\" data-n=\"{number}\">{}{}</div>",
+        if loose_html.is_empty() {
+            String::new()
+        } else {
+            format!("<h2>Conversations not on a visible line</h2>{loose_html}")
+        },
+        crate::render::esc(&key),
+        laid.html,
+        if cut {
+            format!(
+                "<div class=\"note warn\">Diff cut after {DIFF_LINES} lines: open it on the forge for the rest.</div>"
+            )
+        } else {
+            String::new()
+        }
+    );
     let images = gitkraft_hub::markdown::image_urls(&format!(
         "{}\n{}",
         pr.body,
@@ -697,7 +715,6 @@ async fn pull_request(cx: &Cx) -> Result<impl View> {
     let ai_summary = with(serde_json::json!({"action": "pr_ai", "what": "summary"}));
     let ai_catch_up = with(serde_json::json!({"action": "pr_ai", "what": "catch_up"}));
     let ai_review = with(serde_json::json!({"action": "pr_ai", "what": "review"}));
-    let line_comment = with(serde_json::json!({"action": "line_comment"}));
     Ok(view! {
         shell(title: format!("{} · #{number}", pr.title), nav: nav(session, ""), vars: session.css_vars(), token: session.token().to_string(),
             <h1>(pr.title.clone())</h1>
@@ -750,21 +767,22 @@ async fn pull_request(cx: &Cx) -> Result<impl View> {
             <pre id="ai" class="panel" hidden="hidden"></pre>
             <nav class="tabs">
                 <a href=(format!("{base}&tab=overview")) class=(if tab != "diff" { "on" } else { "" })>(format!("Conversation {}", detail.comments.len()))</a>
-                <a href=(format!("{base}&tab=diff")) class=(if tab == "diff" { "on" } else { "" })>(format!("Diff {files}"))</a>
+                <a href=(format!("{base}&tab=diff")) class=(if tab == "diff" { "on" } else { "" })>(if open_threads > 0 { format!("Diff {files} · 💬 {open_threads}") } else { format!("Diff {files}") })</a>
             </nav>
+            for n in thread_note.iter() { <div class="note warn">(n)</div> }
             if tab == "diff" {
-                <div class="meta small">"Click a line to comment on it."</div>
-                <div class="diff" data-line-act=(line_comment) onclick="gkLineComment(event,this)">
-                    for (i, (class, text, anchor)) in diff.into_iter().enumerate() {
-                        <div class=(class) data-l=(i.to_string()) data-at=(anchor)>(text)</div>
-                    }
-                </div>
+                <div class="meta small">"Hover a line and press + to comment on it. Add to a review to send everything together, with a verdict."</div>
+                (Unescaped::new_unchecked(diff_html))
             } else {
                 if !reviews.is_empty() { <div class="reviews">for (r, class) in reviews { <span class=(format!("review {class}"))>(r)</span> }</div> }
                 <div class="panel md">(Unescaped::new_unchecked(if pr.body.trim().is_empty() { "<p class=\"dim\">No description.</p>".to_string() } else { crate::markdown::to_html(&pr.body) }))</div>
                 for url in images { <img class="shot" loading="lazy" referrerpolicy="no-referrer" src=(url)> }
                 for c in detail.comments.clone() {
                     <div class="comment"><b>(c.author.login.clone())</b>" "<span class="meta small">(ago(c.created_at))</span><div class="md">(Unescaped::new_unchecked(crate::markdown::to_html(&c.body)))</div></div>
+                }
+                if !threads.is_empty() {
+                    <h2>(format!("Code conversations · {open_threads} open of {}", threads.len()))</h2>
+                    (Unescaped::new_unchecked(all_threads_html))
                 }
                 <h2>"Write a comment or a review note"</h2>
                 <textarea id="note" placeholder="Comment, or the note for a review (optional for approving, required for requesting changes)"></textarea>

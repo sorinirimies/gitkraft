@@ -2,7 +2,7 @@
 //! become a `(path, line)` for an inline review comment.
 
 /// Which version of the file a comment is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Side {
     /// The new version (added and unchanged lines).
     #[default]

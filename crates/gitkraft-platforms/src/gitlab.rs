@@ -10,9 +10,9 @@ use crate::github_like::fold_days;
 use crate::http::{HttpClient, Method};
 use crate::model::{
     ActivityDay, ActivityEntry, ActivityKind, Capabilities, ChecksState, Comment, DayActivity,
-    Issue, ItemState, Label, ListQuery, MergeMethod, MergeOptions, MergeOutcome, MergeTiming,
-    NewPullRequest, Notification, NotificationReason, PullRequest, RepoInfo, Review, ReviewVerdict,
-    StateFilter, SubjectKind, UpdateStyle, User,
+    DraftComment, Issue, ItemState, Label, ListQuery, MergeMethod, MergeOptions, MergeOutcome,
+    MergeTiming, NewPullRequest, Notification, NotificationReason, PullRequest, RepoInfo, Review,
+    ReviewThread, ReviewVerdict, StateFilter, SubjectKind, UpdateStyle, User,
 };
 use crate::platform::{RepoId, url_encode};
 use gitkraft_settings::dashboard::Involvement;
@@ -561,6 +561,151 @@ impl<C: HttpClient> GitLab<C> {
             )
             .await
             .map(|_| ())
+    }
+
+    pub(crate) async fn review_threads(
+        &self,
+        repo: &RepoId,
+        number: u64,
+    ) -> Result<Vec<ReviewThread>> {
+        use crate::diffpos::Side;
+        #[derive(Deserialize)]
+        struct Pos {
+            #[serde(default)]
+            new_path: Option<String>,
+            #[serde(default)]
+            old_path: Option<String>,
+            #[serde(default)]
+            new_line: Option<u32>,
+            #[serde(default)]
+            old_line: Option<u32>,
+        }
+        #[derive(Deserialize)]
+        struct Note {
+            #[serde(flatten)]
+            note: NoteDto,
+            #[serde(default)]
+            position: Option<Pos>,
+            #[serde(default)]
+            resolvable: bool,
+            #[serde(default)]
+            resolved: bool,
+        }
+        #[derive(Deserialize)]
+        struct Disc {
+            id: String,
+            #[serde(default)]
+            notes: Vec<Note>,
+        }
+        let discs: Vec<Disc> = self
+            .api
+            .get(&format!(
+                "{}/discussions?per_page=100",
+                item_path(repo, ItemKind::PullRequest, number)
+            ))
+            .await?;
+        Ok(discs
+            .into_iter()
+            .filter_map(|d| {
+                let first = d.notes.first()?;
+                let pos = first.position.as_ref()?;
+                let (line, side) = match (pos.new_line, pos.old_line) {
+                    (Some(l), _) => (Some(l), Side::New),
+                    (None, l) => (l, Side::Old),
+                };
+                let path = pos.new_path.clone().or_else(|| pos.old_path.clone())?;
+                let resolvable: Vec<&Note> = d.notes.iter().filter(|n| n.resolvable).collect();
+                let resolved = !resolvable.is_empty() && resolvable.iter().all(|n| n.resolved);
+                let comments = d
+                    .notes
+                    .iter()
+                    .filter(|n| !n.note.system)
+                    .map(|n| Comment {
+                        id: n.note.id,
+                        author: n
+                            .note
+                            .author
+                            .as_ref()
+                            .map(|a| User {
+                                login: a.username.clone(),
+                                avatar_url: a.avatar_url.clone().filter(|u| !u.is_empty()),
+                            })
+                            .unwrap_or_default(),
+                        body: n.note.body.clone(),
+                        created_at: n.note.created_at,
+                        parent: None,
+                    })
+                    .collect();
+                Some(ReviewThread {
+                    id: d.id,
+                    path,
+                    line,
+                    side,
+                    resolved,
+                    outdated: false,
+                    comments,
+                })
+            })
+            .collect())
+    }
+
+    pub(crate) async fn reply_in_thread(
+        &self,
+        repo: &RepoId,
+        number: u64,
+        thread: &ReviewThread,
+        body: &str,
+    ) -> Result<()> {
+        self.api
+            .post_json(
+                &format!(
+                    "{}/discussions/{}/notes",
+                    item_path(repo, ItemKind::PullRequest, number),
+                    thread.id
+                ),
+                &json!({ "body": body }),
+            )
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn set_thread_resolved(
+        &self,
+        repo: &RepoId,
+        number: u64,
+        thread: &ReviewThread,
+        resolved: bool,
+    ) -> Result<()> {
+        self.api
+            .send(
+                Method::Put,
+                &format!(
+                    "{}/discussions/{}",
+                    item_path(repo, ItemKind::PullRequest, number),
+                    thread.id
+                ),
+                Some(&json!({ "resolved": resolved })),
+            )
+            .await
+            .map(|_| ())
+    }
+
+    /// GitLab has no pending review: each comment starts a discussion, then the verdict follows.
+    pub(crate) async fn submit_review_with_comments(
+        &self,
+        repo: &RepoId,
+        number: u64,
+        verdict: ReviewVerdict,
+        body: &str,
+        comments: &[DraftComment],
+    ) -> Result<()> {
+        for c in comments {
+            self.comment_on_line(repo, number, &c.at, &c.body).await?;
+        }
+        if verdict == ReviewVerdict::Comment && body.trim().is_empty() {
+            return Ok(());
+        }
+        self.submit_review(repo, number, verdict, body).await
     }
 
     pub(crate) async fn notifications(&self) -> Result<Vec<Notification>> {
