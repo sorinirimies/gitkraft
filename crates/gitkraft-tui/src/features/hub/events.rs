@@ -491,6 +491,13 @@ fn agents_key(hub: &mut HubState, key: KeyEvent) -> Outcome {
             });
             return Outcome::Stay;
         }
+        KeyCode::Char('T') => {
+            hub.prompt = Some(Prompt {
+                purpose: PromptPurpose::AgentStarter,
+                buffer: String::new(),
+            });
+            return Outcome::Stay;
+        }
         KeyCode::Char('N') => {
             hub.prompt = Some(Prompt {
                 purpose: PromptPurpose::NewCiJob,

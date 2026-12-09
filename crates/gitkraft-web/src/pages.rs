@@ -1882,6 +1882,16 @@ async fn agents_page(cx: &Cx) -> Result<impl View> {
     let add = act_json(serde_json::json!({"action": "agent_add"}));
     let globs_act = act_json(serde_json::json!({"action": "agent_globs"}));
     let delete = act_json(serde_json::json!({"action": "agent", "op": "delete_job"}));
+    let starters: Vec<(String, &str, &str)> = gitkraft_hub::agent_watch::templates::TEMPLATES
+        .iter()
+        .map(|t| {
+            (
+                act_json(serde_json::json!({"action": "agent", "op": {"from_template": t.name}})),
+                t.name,
+                t.about,
+            )
+        })
+        .collect();
     let reload = act_json(serde_json::json!({"action": "agent_reload"}));
     let auto_act = act_json(serde_json::json!({"action": "agent", "op": "toggle_auto"}));
     let svc_act = act_json(serde_json::json!({"action": "agent", "op": {"service": !svc_on}}));
@@ -1920,7 +1930,16 @@ async fn agents_page(cx: &Cx) -> Result<impl View> {
                         </button>
                     }
                     <div class="panel newrt">
-                        <b>"New routine"</b>
+                        <b>"Start from a template"</b>
+                        for (act, name, about) in starters {
+                            <button class="rcard" data-act=(act) onclick="actBtn(this)">
+                                <b>(name)</b>
+                                <div class="meta small">(about)</div>
+                            </button>
+                        }
+                    </div>
+                    <div class="panel newrt">
+                        <b>"Or a blank routine"</b>
                         <div class="bar">
                             <input id="agent-name" placeholder="name, e.g. morning-digest">
                             <select id="agent-kind">

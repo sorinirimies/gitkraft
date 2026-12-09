@@ -618,6 +618,36 @@ impl AgentsState {
         })
     }
 
+    /// Creates a routine from a starter (name `as_name`, or the starter's own, made unique).
+    ///
+    /// # Errors
+    /// Unknown starter, or the file could not be saved.
+    pub fn add_from_template(&mut self, template: &str, as_name: &str) -> Result<String, String> {
+        let t =
+            super::templates::find(template).ok_or_else(|| format!("no starter `{template}`"))?;
+        let mut name = if as_name.trim().is_empty() {
+            t.name.to_string()
+        } else {
+            as_name.trim().to_string()
+        };
+        let base = name.clone();
+        let mut n = 2;
+        while self.cfg.jobs.iter().any(|j| j.name == name) {
+            name = format!("{base}-{n}");
+            n += 1;
+        }
+        self.add_routine(&name, t.kind)?;
+        self.edit(&JobEdit {
+            schedule: Some(t.schedule.into()),
+            prompt: (!t.prompt.is_empty()).then(|| t.prompt.into()),
+            description: Some(t.about.into()),
+            ..JobEdit::default()
+        })?;
+        Ok(format!(
+            "added {name} from the starter: adjust it, pick repositories, then run"
+        ))
+    }
+
     /// Deletes the selected job (its reports stay on disk).
     ///
     /// # Errors
@@ -784,6 +814,8 @@ pub enum AgentAction {
     ToggleAuto,
     /// Change several settings of the selected routine at once.
     Edit(JobEdit),
+    /// Create a routine from the starter of that name.
+    FromTemplate(String),
     /// Set the schedule from text: `daily 08:00`, `mon-fri 07:30`, `every 6h`.
     SetSchedule(String),
     /// Set what the routine does.
@@ -833,6 +865,7 @@ impl AgentsState {
             AgentAction::OnlyChecked => self.only_checked(),
             AgentAction::AllAgain => self.all_again(),
             AgentAction::Edit(e) => self.edit(e),
+            AgentAction::FromTemplate(t) => self.add_from_template(t, ""),
             AgentAction::SetSchedule(t) => self.set_schedule(t),
             AgentAction::SetKind(k) => self.set_kind(*k),
             AgentAction::SetWorkdir(t) => self.set_workdir(t),

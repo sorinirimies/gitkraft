@@ -1918,7 +1918,7 @@ fn hints(hub: &HubState) -> &'static str {
     // The long list of actions lives behind `?` so the bar stays quiet.
     match hub.view {
         View::Agents => {
-            "j/k select · n new task · t time · c kind · b background service · r run · ? actions · q back"
+            "j/k select · n new · T template · t time · c kind · b background service · r run · ? actions · q back"
         }
         View::Keys => "j/k select · ? actions · Tab dashboard · q back",
         View::Community => "j/k select · Enter open · d/w/b tabs · ? actions · q back",
@@ -1957,6 +1957,9 @@ fn render_status(hub: &HubState, frame: &mut Frame, area: Rect, theme: &UiTheme)
             PromptPurpose::NewWikiPage => "title of the new wiki page",
             PromptPurpose::NewJob => "name of the new task routine",
             PromptPurpose::NewCiJob => "name of the new CI-watch routine",
+            PromptPurpose::AgentStarter => {
+                "starter: red-ci · morning-digest · stale-work · release-check"
+            }
             PromptPurpose::AgentSchedule => {
                 "when: daily 08:00 · weekdays 07:30 · sat,sun 10:00 · every 6h"
             }
@@ -2125,7 +2128,7 @@ mod tests {
         let mut app = app_with(hub);
         let text = draw(&mut app, 120, 24);
         assert!(
-            text.contains("No routines yet") && text.contains("n creates a task"),
+            text.contains("No routines yet") && text.contains("T starts from a template"),
             "{text}"
         );
         assert!(text.contains("Press R"), "{text}");

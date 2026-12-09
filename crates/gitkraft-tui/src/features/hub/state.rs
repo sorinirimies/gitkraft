@@ -211,6 +211,8 @@ pub enum PromptPurpose {
     NewJob,
     /// The name of a new CI-watch routine.
     NewCiJob,
+    /// The starter to create a routine from.
+    AgentStarter,
     /// The schedule of the selected routine, typed.
     AgentSchedule,
     /// The folder the selected task starts in.
@@ -2450,6 +2452,11 @@ impl HubState {
                 gitkraft_hub::agent_watch::Kind::Ci
             };
             let r = self.agents.add_routine(&prompt.buffer, kind);
+            self.note(r);
+            return;
+        }
+        if prompt.purpose == PromptPurpose::AgentStarter {
+            let r = self.agents.add_from_template(prompt.buffer.trim(), "");
             self.note(r);
             return;
         }

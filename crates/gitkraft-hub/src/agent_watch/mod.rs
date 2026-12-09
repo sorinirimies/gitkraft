@@ -17,6 +17,7 @@ pub mod select;
 pub mod service;
 pub mod state;
 pub mod store;
+pub mod templates;
 
 use chrono::{DateTime, Local, NaiveDateTime};
 

@@ -120,7 +120,7 @@ fn render_jobs(
             Paragraph::new(vec![
                 Line::from(Span::styled("No routines yet.", muted(theme))),
                 Line::from(Span::styled(
-                    "n creates a task that runs your instructions on a schedule, N a CI watch.",
+                    "T starts from a template (morning-digest, red-ci…), n a blank task, N a CI watch.",
                     muted(theme),
                 )),
             ])

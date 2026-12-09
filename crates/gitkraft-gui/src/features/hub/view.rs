@@ -1695,6 +1695,19 @@ fn agents<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
         )
         .padding([4, 0]),
         scrollable(jobs).height(Length::Fill),
+        text("Start from a template")
+            .size(11)
+            .color(c.text_secondary),
+        row(gitkraft_hub::agent_watch::templates::TEMPLATES
+            .iter()
+            .map(|t| {
+                Element::from(small(
+                    t.name.to_string(),
+                    Some(HubMessage::Agent(A::FromTemplate(t.name.to_string()))),
+                ))
+            }))
+        .spacing(4)
+        .wrap(),
         row![
             text_input("new routine name", &hub.agent_name)
                 .on_input(HubMessage::AgentName)

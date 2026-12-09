@@ -159,6 +159,11 @@ pub fn entries_for(hub: &HubState) -> Vec<Entry> {
             View::Agents,
         ),
         e("Routines: create a CI watch", 'N', View::Agents),
+        e(
+            "Routines: create from a starter template",
+            'T',
+            View::Agents,
+        ),
         e("Routines: type the schedule", 't', View::Agents),
         e(
             "Routines: switch between task and CI watch",
