@@ -160,6 +160,12 @@ pub fn entries_for(hub: &HubState) -> Vec<Entry> {
         ),
         e("Routines: create a CI watch", 'N', View::Agents),
         e(
+            "Routines: edit every field, one after the other",
+            'E',
+            View::Agents,
+        ),
+        e("Routines: what the routine is for", 'D', View::Agents),
+        e(
             "Routines: create from a starter template",
             'T',
             View::Agents,

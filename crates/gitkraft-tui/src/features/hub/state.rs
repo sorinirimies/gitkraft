@@ -215,6 +215,8 @@ pub enum PromptPurpose {
     AgentStarter,
     /// The schedule of the selected routine, typed.
     AgentSchedule,
+    /// What the selected routine is for.
+    AgentDescription,
     /// The folder the selected task starts in.
     AgentWorkdir,
     /// The model of the selected agent job (empty: the harness default).
@@ -445,6 +447,8 @@ pub struct HubState {
     pub log: Option<LogView>,
     /// Text prompt, when open.
     pub prompt: Option<Prompt>,
+    /// Routine fields still to ask for, after the one on screen (the `E` walk-through).
+    pub agent_walk: Vec<PromptPurpose>,
     /// Confirmation, when asked.
     pub confirm: Option<Confirm>,
     /// Drag state.
@@ -534,6 +538,7 @@ impl HubState {
             detail: Detail::default(),
             log: None,
             prompt: None,
+            agent_walk: Vec::new(),
             wiki_draft: None,
             open_draft: false,
             open_settings: false,
@@ -2395,11 +2400,63 @@ impl HubState {
         });
     }
 
+    /// A prompt for one field of the selected routine, filled with its current value.
+    #[must_use]
+    pub fn agent_prompt(&self, purpose: PromptPurpose) -> Prompt {
+        let j = self.agents.job();
+        let buffer = match purpose {
+            PromptPurpose::AgentDescription => j.and_then(|j| j.description.clone()),
+            PromptPurpose::AgentSchedule => j.map(|j| j.schedule.clone()),
+            PromptPurpose::AgentPrompt => j
+                .and_then(|j| j.prompt.as_deref())
+                .map(gitkraft_hub::review_ai::to_one_line),
+            PromptPurpose::AgentWorkdir => j.and_then(|j| j.workdir.clone()),
+            PromptPurpose::AgentModel => j.and_then(|j| j.model.clone()),
+            PromptPurpose::AgentGlobs => Some(self.agents.globs_text()),
+            _ => None,
+        }
+        .unwrap_or_default();
+        Prompt { purpose, buffer }
+    }
+
+    /// Starts asking for every field of the selected routine, one after the other.
+    pub fn edit_routine(&mut self) {
+        let Some(job) = self.agents.job() else {
+            return self.note(Err("no routine selected: press n to create one".into()));
+        };
+        let mut walk = vec![
+            PromptPurpose::AgentDescription,
+            PromptPurpose::AgentSchedule,
+            PromptPurpose::AgentPrompt,
+        ];
+        if job.kind == gitkraft_hub::agent_watch::Kind::Task {
+            walk.push(PromptPurpose::AgentWorkdir);
+        }
+        walk.extend([PromptPurpose::AgentModel, PromptPurpose::AgentGlobs]);
+        let first = walk.remove(0);
+        self.agent_walk = walk;
+        self.prompt = Some(self.agent_prompt(first));
+    }
+
     /// Sends the prompt's text.
     pub fn submit_prompt(&mut self) {
         let Some(prompt) = self.prompt.take() else {
             return;
         };
+        let walking = !self.agent_walk.is_empty();
+        self.submit_prompt_text(prompt);
+        if walking {
+            // Continue only while every field saved cleanly.
+            if self.fresh_notice().is_some_and(|(_, ok)| !ok) {
+                self.agent_walk.clear();
+            } else {
+                let next = self.agent_walk.remove(0);
+                self.prompt = Some(self.agent_prompt(next));
+            }
+        }
+    }
+
+    fn submit_prompt_text(&mut self, prompt: Prompt) {
         if prompt.purpose == PromptPurpose::LogSearch {
             if let Some(log) = &mut self.log {
                 log.set_query(&prompt.buffer);
@@ -2457,6 +2514,11 @@ impl HubState {
         }
         if prompt.purpose == PromptPurpose::AgentStarter {
             let r = self.agents.add_from_template(prompt.buffer.trim(), "");
+            self.note(r);
+            return;
+        }
+        if prompt.purpose == PromptPurpose::AgentDescription {
+            let r = self.agents.set_description(&prompt.buffer);
             self.note(r);
             return;
         }

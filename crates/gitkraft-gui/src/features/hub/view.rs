@@ -1546,6 +1546,11 @@ fn keys<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
 
 // ── Agents ───────────────────────────────────────────────────────────────────
 
+/// A caption above an input.
+fn labeled<'a>(label: &'a str, input: El<'a>) -> El<'a> {
+    column![text(label).size(11), input].spacing(2).into()
+}
+
 fn agents<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
     use gitkraft_hub::agent_watch::{AgentAction as A, AgentsState, Flag};
     let a = &hub.agents;
@@ -1846,75 +1851,68 @@ fn agents<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
                         .size(11)
                         .color(c.text_secondary),
                 )
-                .push(
-                    row![
-                        text_input(
-                            "when: daily 08:00 · weekdays 07:30 · every 6h",
-                            &hub.agent_schedule
-                        )
-                        .on_input(HubMessage::AgentScheduleInput)
-                        .on_submit(HubMessage::AgentSetSchedule)
+                .push(labeled(
+                    "What it is for",
+                    text_input("optional, shown in lists", &hub.agent_description)
+                        .on_input(HubMessage::AgentDescriptionInput)
+                        .on_submit(HubMessage::AgentSaveAll)
                         .size(13)
-                        .width(Length::Fill),
-                        small("Save time".into(), Some(HubMessage::AgentSetSchedule)),
-                        small(
-                            "Next preset".into(),
-                            Some(HubMessage::Agent(A::NextSchedule))
-                        ),
-                    ]
-                    .spacing(6),
-                )
-                .push(
-                    row![
-                        text_input("model (empty: the harness default)", &hub.agent_model)
-                            .on_input(HubMessage::AgentModelInput)
-                            .on_submit(HubMessage::AgentSetModel)
-                            .size(13)
-                            .width(Length::Fill),
-                        small("Save model".into(), Some(HubMessage::AgentSetModel)),
-                    ]
-                    .spacing(6),
-                )
-                .push(
-                    row![
-                        text_input(
-                            "instructions (empty: built-in; ⏎ = line break)",
-                            &hub.agent_prompt
-                        )
+                        .into(),
+                ))
+                .push(labeled(
+                    "When",
+                    text_input(
+                        "daily 08:00 · weekdays 07:30 · every 6h",
+                        &hub.agent_schedule,
+                    )
+                    .on_input(HubMessage::AgentScheduleInput)
+                    .on_submit(HubMessage::AgentSaveAll)
+                    .size(13)
+                    .into(),
+                ))
+                .push(labeled(
+                    "Instructions",
+                    text_input("empty: built-in; ⏎ = line break", &hub.agent_prompt)
                         .on_input(HubMessage::AgentPromptInput)
-                        .on_submit(HubMessage::AgentSetPrompt)
+                        .on_submit(HubMessage::AgentSaveAll)
                         .size(13)
-                        .width(Length::Fill),
-                        small("Save".into(), Some(HubMessage::AgentSetPrompt)),
-                    ]
-                    .spacing(6),
-                )
+                        .into(),
+                ))
                 .push(if job.kind == gitkraft_hub::agent_watch::Kind::Task {
-                    Element::from(
-                        row![
-                            text_input(
-                                "starts in folder (empty: a temp folder)",
-                                &hub.agent_workdir
-                            )
+                    labeled(
+                        "Folder",
+                        text_input("empty: a temp folder", &hub.agent_workdir)
                             .on_input(HubMessage::AgentWorkdirInput)
-                            .on_submit(HubMessage::AgentSetWorkdir)
+                            .on_submit(HubMessage::AgentSaveAll)
                             .size(13)
-                            .width(Length::Fill),
-                            small("Save folder".into(), Some(HubMessage::AgentSetWorkdir)),
-                        ]
-                        .spacing(6),
+                            .into(),
                     )
                 } else {
                     Element::from(Space::new())
                 })
+                .push(labeled(
+                    "Model",
+                    text_input("empty: the harness default", &hub.agent_model)
+                        .on_input(HubMessage::AgentModelInput)
+                        .on_submit(HubMessage::AgentSaveAll)
+                        .size(13)
+                        .into(),
+                ))
+                .push(labeled(
+                    "Projects",
+                    text_input("globs: github.com/me/** !*/*/old", &hub.agent_globs)
+                        .on_input(HubMessage::AgentGlobsInput)
+                        .on_submit(HubMessage::AgentSaveAll)
+                        .size(13)
+                        .into(),
+                ))
                 .push(
                     row![
-                        text_input("globs: github.com/me/** !*/*/old", &hub.agent_globs)
-                            .on_input(HubMessage::AgentGlobsInput)
-                            .on_submit(HubMessage::AgentSetGlobs)
-                            .size(13)
-                            .width(Length::Fill),
-                        small("Save globs".into(), Some(HubMessage::AgentSetGlobs)),
+                        small("Save".into(), Some(HubMessage::AgentSaveAll)),
+                        small(
+                            "Next time preset".into(),
+                            Some(HubMessage::Agent(A::NextSchedule))
+                        ),
                     ]
                     .spacing(6),
                 )

@@ -156,7 +156,10 @@ pub fn key_outcome(hub: &mut HubState, key: KeyEvent) -> Outcome {
 fn prompt_key(hub: &mut HubState, key: KeyEvent) {
     let Some(p) = hub.prompt.as_mut() else { return };
     match key.code {
-        KeyCode::Esc => hub.prompt = None,
+        KeyCode::Esc => {
+            hub.prompt = None;
+            hub.agent_walk.clear();
+        }
         KeyCode::Enter => hub.submit_prompt(),
         KeyCode::Backspace => {
             p.buffer.pop();
@@ -489,6 +492,14 @@ fn agents_key(hub: &mut HubState, key: KeyEvent) -> Outcome {
                 purpose: PromptPurpose::NewJob,
                 buffer: String::new(),
             });
+            return Outcome::Stay;
+        }
+        KeyCode::Char('E') => {
+            hub.edit_routine();
+            return Outcome::Stay;
+        }
+        KeyCode::Char('D') => {
+            hub.prompt = Some(hub.agent_prompt(PromptPurpose::AgentDescription));
             return Outcome::Stay;
         }
         KeyCode::Char('T') => {

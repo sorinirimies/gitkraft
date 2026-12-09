@@ -1918,7 +1918,7 @@ fn hints(hub: &HubState) -> &'static str {
     // The long list of actions lives behind `?` so the bar stays quiet.
     match hub.view {
         View::Agents => {
-            "j/k select · n new · T template · t time · c kind · b background service · r run · ? actions · q back"
+            "j/k select · n new · T template · E edit all · t time · c kind · b background service · r run · ? actions · q back"
         }
         View::Keys => "j/k select · ? actions · Tab dashboard · q back",
         View::Community => "j/k select · Enter open · d/w/b tabs · ? actions · q back",
@@ -1960,6 +1960,7 @@ fn render_status(hub: &HubState, frame: &mut Frame, area: Rect, theme: &UiTheme)
             PromptPurpose::AgentStarter => {
                 "starter: red-ci · morning-digest · stale-work · release-check"
             }
+            PromptPurpose::AgentDescription => "what this routine is for (shown in lists)",
             PromptPurpose::AgentSchedule => {
                 "when: daily 08:00 · weekdays 07:30 · sat,sun 10:00 · every 6h"
             }

@@ -266,6 +266,10 @@ pub enum HubMessage {
     AgentGlobsInput(String),
     /// Save the instructions.
     AgentSetPrompt,
+    /// Save every field of the selected routine at once.
+    AgentSaveAll,
+    /// The description box changed.
+    AgentDescriptionInput(String),
     /// Save the globs.
     AgentSetGlobs,
     /// Create the job named in the box.
@@ -555,6 +559,8 @@ pub struct HubState {
     /// The globs box.
     pub agent_globs: String,
     /// The schedule box.
+    pub agent_description: String,
+    /// The schedule box.
     pub agent_schedule: String,
     /// The folder box.
     pub agent_workdir: String,
@@ -619,6 +625,7 @@ impl HubState {
             agent_confirm_delete: false,
             agent_prompt: String::new(),
             agent_globs: String::new(),
+            agent_description: String::new(),
             agent_schedule: String::new(),
             agent_workdir: String::new(),
             agent_new_kind: gitkraft_hub::agent_watch::Kind::Task,
@@ -1243,6 +1250,29 @@ impl HubState {
             }
             HubMessage::AgentGlobsInput(t) => {
                 self.agent_globs = t;
+                Task::none()
+            }
+            HubMessage::AgentDescriptionInput(t) => {
+                self.agent_description = t;
+                Task::none()
+            }
+            HubMessage::AgentSaveAll => {
+                let e = gitkraft_hub::agent_watch::JobEdit {
+                    description: Some(self.agent_description.clone()),
+                    schedule: Some(self.agent_schedule.clone()),
+                    model: Some(self.agent_model.clone()),
+                    prompt: Some(gitkraft_hub::review_ai::from_one_line(
+                        self.agent_prompt.trim(),
+                    )),
+                    workdir: Some(self.agent_workdir.clone()),
+                    ..Default::default()
+                };
+                let r = self
+                    .agents
+                    .edit(&e)
+                    .and_then(|m| self.agents.set_globs(&self.agent_globs).map(|_| m));
+                self.sync_agent_inputs();
+                self.agent_note(r.map(|_| "saved".to_string()));
                 Task::none()
             }
             HubMessage::AgentSetPrompt => {
@@ -2764,6 +2794,7 @@ impl HubState {
             .map(gitkraft_hub::review_ai::to_one_line)
             .unwrap_or_default();
         self.agent_globs = self.agents.globs_text();
+        self.agent_description = job.and_then(|j| j.description.clone()).unwrap_or_default();
         self.agent_schedule = job.map(|j| j.schedule.clone()).unwrap_or_default();
         self.agent_workdir = job.and_then(|j| j.workdir.clone()).unwrap_or_default();
     }
