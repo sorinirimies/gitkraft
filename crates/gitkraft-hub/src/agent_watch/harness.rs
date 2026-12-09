@@ -52,12 +52,32 @@ impl Exec for SystemExec {
             }
             cmd.current_dir(d);
         }
-        let out = cmd
-            .output()
+        super::live::clear();
+        let mut child = cmd
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .map_err(|e| format!("{program}: {e} (is it installed and on the PATH?)"))?;
-        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
+        let stderr = child.stderr.take();
+        let err_reader = std::thread::spawn(move || {
+            let mut s = String::new();
+            if let Some(mut e) = stderr {
+                let _ = std::io::Read::read_to_string(&mut e, &mut s);
+            }
+            s
+        });
+        let mut text = String::new();
+        if let Some(o) = child.stdout.take() {
+            for line in std::io::BufRead::lines(std::io::BufReader::new(o)).map_while(Result::ok) {
+                super::live::push(&line);
+                text.push_str(&line);
+                text.push('\n');
+            }
+        }
+        let status = child.wait().map_err(|e| format!("{program}: {e}"))?;
+        let err = err_reader.join().unwrap_or_default();
+        let text = text.trim().to_string();
+        if !status.success() {
             return Err(format!(
                 "{program} failed: {}",
                 err.trim().lines().last().unwrap_or("no output")

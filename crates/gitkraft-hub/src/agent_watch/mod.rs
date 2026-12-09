@@ -10,6 +10,7 @@
 pub mod app;
 pub mod config;
 pub mod harness;
+pub mod live;
 pub mod run;
 pub mod scan;
 pub mod schedule;

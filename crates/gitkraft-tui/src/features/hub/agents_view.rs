@@ -324,7 +324,10 @@ fn render_settings(a: &AgentsState, frame: &mut Frame, area: Rect, theme: &UiThe
         frame.render_widget(check(text.to_string(), on, theme, false), *cell);
     }
     if inner.height >= 7 {
-        let hint = if job.harness.headless() {
+        let live = gitkraft_hub::agent_watch::live::tail(1);
+        let hint = if a.running.is_some() && !live.is_empty() {
+            live[0].as_str()
+        } else if job.harness.headless() {
             "findings go to the harness only on hosts that allowed it: gitkraft-tui ai-allow HOST watch"
         } else {
             "this harness opens an editor with the prompt: no answer comes back here"

@@ -109,7 +109,8 @@ details.file .diff{border:0;border-radius:0;border-top:1px solid var(--border)}
 .svc .bar{margin:6px 0 0}
 .rt{display:grid;grid-template-columns:minmax(260px,340px) 1fr;gap:16px;align-items:start}
 .rtlist{display:grid;gap:8px}
-button.rcard{display:block;width:100%;text-align:left;padding:10px 12px;margin:0;line-height:1.35}
+button.live{max-height:9em;overflow:auto;margin:6px 0 0;padding:6px 8px;border-radius:6px;background:var(--panel2,rgba(127,127,127,.12));font-size:12px;white-space:pre-wrap}
+.rcard{display:block;width:100%;text-align:left;padding:10px 12px;margin:0;line-height:1.35}
 button.rcard+button.rcard{margin-left:0}
 button.rcard.sel{border-color:var(--accent);background:var(--sel)}
 .rtedit .panel:first-child{margin-top:0}
@@ -269,7 +270,7 @@ function gkLogFind(step){
   for(let d=l.parentElement;d&&d.tagName==='DETAILS';d=d.parentElement)d.open=true;
   l.scrollIntoView({block:'center'});out.textContent=(gkAt+1)+'/'+gkHits.length;
 }
-if(document.querySelector('[data-running]'))setTimeout(()=>location.reload(),4000);
+if(document.querySelector('[data-running="yes"]'))setTimeout(()=>location.reload(),4000);
 /* Review: a + on every line, a composer under it, conversations that can be answered and resolved,
    and a pending review that is sent in one piece. The pending comments live in this browser only
    until the review is sent. */

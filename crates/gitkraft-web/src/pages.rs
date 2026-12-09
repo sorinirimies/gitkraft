@@ -1918,6 +1918,9 @@ async fn agents_page(cx: &Cx) -> Result<impl View> {
                     <button data-act=(auto_act) onclick="actBtn(this)" title="While this page's server is up it starts due routines itself">(if auto { "Pause while open" } else { "Resume while open" })</button>
                     if running { <span class="meta">"A routine is running…"</span> }
                 </div>
+                if running {
+                    <pre class="live">(gitkraft_hub::agent_watch::live::tail(8).join("\n"))</pre>
+                }
             </div>
             <div class="rt">
                 <div class="rtlist">

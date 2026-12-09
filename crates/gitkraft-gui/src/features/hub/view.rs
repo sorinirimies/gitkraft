@@ -1917,6 +1917,13 @@ fn agents<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
                     .spacing(6),
                 )
                 .push(flags)
+                .push(if a.running.is_some() {
+                    text(gitkraft_hub::agent_watch::live::tail(6).join("\n"))
+                        .size(11)
+                        .color(c.yellow)
+                } else {
+                    text("")
+                })
                 .push(text(hint).size(11).color(c.text_secondary));
         }
     }
