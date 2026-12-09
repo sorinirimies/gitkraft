@@ -11,7 +11,7 @@ use gitkraft_platforms::model::RepoInfo;
 use gitkraft_platforms::notify::{Alert, Inbox, Notifier};
 use gitkraft_settings::notify::NotifyEvent;
 
-use super::config::{HarnessKind, Job};
+use super::config::{HarnessKind, Job, Kind};
 use super::harness::{Exec, invocation};
 use super::scan::{Finding, FindingKind, Scan, scan};
 use super::store::Report;
@@ -28,6 +28,11 @@ pub const DEFAULT_PROMPT: &str = "You watch the CI health of the repositories be
 with the forge's own read-only tools (gh, glab, tea or its web page), then say the cause in one or two sentences, the fix, \
 and whether it looks flaky. Do NOT push, merge, re-run, comment, change settings or touch any file: report only. \
 Answer in short markdown, one bullet per item, and end with a line `FINDINGS: N` for the items that still need a person.";
+
+/// The instructions around a task's own: what it may and may not do.
+const TASK_RULES: &str = "Read-only: use the forge's own read-only tools (gh, glab, tea, git log/diff) to look. \
+Do NOT push, merge, re-run, comment, change settings or edit any file. \
+Answer in short markdown and end with a line `FINDINGS: N` for the items that still need a person (0 when none).";
 
 /// What a run needs from outside.
 pub struct Deps<'a, L: Llm> {
@@ -84,37 +89,50 @@ fn alert(f: &Finding) -> Alert {
     }
 }
 
+fn plain_alert(job: &Job, title: String) -> Alert {
+    Alert {
+        repo: RepoId::new("agent-watch", "gitkraft", &job.name),
+        event: NotifyEvent::CiFailed,
+        number: None,
+        title,
+        url: String::new(),
+        branch: None,
+        labels: vec!["agent-watch".into()],
+        author: None,
+        mine: true,
+        involved: true,
+    }
+}
+
 fn outcome(job: &Job, report: Report) -> Outcome {
-    let inbox = if job.notify.inbox {
-        report.findings.iter().map(alert).collect()
-    } else {
+    let task = report.kind == Kind::Task;
+    let headline = || match &report.failed {
+        Some(e) => format!("{}: the run failed: {e}", job.name),
+        None if task => format!("{}: {} need you", job.name, report.attention),
+        None => format!(
+            "{}: {} red in {} repos",
+            job.name,
+            report.findings.len(),
+            report.repos
+        ),
+    };
+    let inbox = if !job.notify.inbox {
         Vec::new()
+    } else if task {
+        if report.needs_you() {
+            vec![plain_alert(job, headline())]
+        } else {
+            Vec::new()
+        }
+    } else {
+        report.findings.iter().map(alert).collect()
     };
     let system = (job.notify.system && report.needs_you()).then(|| {
-        let mut a = report.findings.first().map_or_else(
-            || Alert {
-                repo: RepoId::new("agent-watch", "gitkraft", &job.name),
-                event: NotifyEvent::CiFailed,
-                number: None,
-                title: String::new(),
-                url: String::new(),
-                branch: None,
-                labels: vec![],
-                author: None,
-                mine: true,
-                involved: true,
-            },
-            alert,
-        );
-        a.title = match &report.failed {
-            Some(e) => format!("{}: the run failed: {e}", job.name),
-            None => format!(
-                "{}: {} red in {} repos",
-                job.name,
-                report.findings.len(),
-                report.repos
-            ),
-        };
+        let mut a = report
+            .findings
+            .first()
+            .map_or_else(|| plain_alert(job, String::new()), alert);
+        a.title = headline();
         a
     });
     Outcome {
@@ -202,6 +220,9 @@ pub async fn run_job<C: HttpClient + Clone, L: Llm>(
     deps: &Deps<'_, L>,
     now: DateTime<Utc>,
 ) -> Outcome {
+    if job.kind == Kind::Task {
+        return run_task(job, universe, deps, now).await;
+    }
     let picked = job.projects.pick(universe);
     let mut found: Scan = scan(hub, &picked).await;
     let mut report = Report {
@@ -217,6 +238,8 @@ pub async fn run_job<C: HttpClient + Clone, L: Llm>(
         summary: String::new(),
         failed: None,
         seen: false,
+        kind: Kind::Ci,
+        attention: 0,
     };
     if found.is_green() {
         report.summary = format!(
@@ -309,6 +332,135 @@ pub async fn run_job<C: HttpClient + Clone, L: Llm>(
             }
         }
         report.summary = notes.join("\n\n");
+    }
+    report.finished = Utc::now();
+    outcome(job, report)
+}
+
+/// The number in the last `FINDINGS: N` line of an answer.
+#[must_use]
+pub fn findings_count(answer: &str) -> usize {
+    answer
+        .lines()
+        .rev()
+        .find_map(|l| {
+            let l = l.trim().trim_matches(|c| c == '*' || c == '`');
+            let n = l.strip_prefix("FINDINGS:")?;
+            n.trim().trim_matches(|c| c == '*' || c == '`').parse().ok()
+        })
+        .unwrap_or(0)
+}
+
+/// The prompt of a task: its instructions, the projects in scope and the rules.
+#[must_use]
+pub fn task_prompt(job: &Job, repos: &[&RepoInfo]) -> String {
+    let mut s = job.prompt.clone().unwrap_or_default().trim().to_string();
+    s.push_str("\n\n");
+    if repos.is_empty() {
+        s.push_str("No repository is in scope for this routine.\n");
+    } else {
+        s.push_str("Repositories in scope:\n");
+        for r in repos {
+            s.push_str(&format!("- {}\n", r.repo.key()));
+        }
+    }
+    s.push('\n');
+    s.push_str(TASK_RULES);
+    s
+}
+
+/// A task: your instructions to the harness, with the projects in scope. No scan; the answer is
+/// the report, and its `FINDINGS: N` line says whether it needs you.
+async fn run_task<L: Llm>(
+    job: &Job,
+    universe: &[RepoInfo],
+    deps: &Deps<'_, L>,
+    now: DateTime<Utc>,
+) -> Outcome {
+    let picked = job.projects.pick(universe);
+    let mut report = Report {
+        job: job.name.clone(),
+        started: now,
+        finished: now,
+        harness: job.harness.name().to_string(),
+        model: job.model.clone(),
+        repos: picked.len(),
+        workflows: 0,
+        findings: Vec::new(),
+        errors: Vec::new(),
+        summary: String::new(),
+        failed: None,
+        seen: false,
+        kind: Kind::Task,
+        attention: 0,
+    };
+    if job.incomplete() {
+        report.failed = Some("the task has no instructions".into());
+        return outcome(job, report);
+    }
+    // A host that has not allowed `watch` is never shown to an agent.
+    let (allowed, blocked): (Vec<&RepoInfo>, Vec<&RepoInfo>) = picked
+        .into_iter()
+        .partition(|r| deps.policy.allows(&r.repo.host, Action::Watch));
+    let mut note = String::new();
+    if !blocked.is_empty() {
+        note = format!(
+            "\n\n_{} repo(s) on hosts that have not allowed `watch` were left out (`gitkraft-tui ai-allow HOST watch`)._",
+            blocked.len()
+        );
+    }
+    let prompt = task_prompt(job, &allowed);
+    report.repos = allowed.len();
+    let answer: Result<String, String> = if job.harness == HarnessKind::Builtin {
+        match deps.llm {
+            None => Err("no model configured: set GITKRAFT_AI_KEY (or GITKRAFT_AI_PROVIDER/MODEL/URL for a local one), or pick another harness".into()),
+            Some(llm) => llm
+                .complete(TASK_RULES, &prompt)
+                .await
+                .map_err(|e| e.to_string()),
+        }
+    } else {
+        match invocation(job.harness, job.model.as_deref(), &prompt, &deps.scratch) {
+            None => Err("no harness".into()),
+            Some(inv) => {
+                let wrote = match &inv.prompt_file {
+                    Some(f) => {
+                        std::fs::write(f, &prompt).map_err(|e| format!("{}: {e}", f.display()))
+                    }
+                    None => Ok(()),
+                };
+                match wrote {
+                    Err(e) => Err(e),
+                    Ok(()) => {
+                        let exec = deps.exec.clone();
+                        let dir = job
+                            .workdir
+                            .clone()
+                            .filter(|d| !d.trim().is_empty())
+                            .map(PathBuf::from);
+                        let headless = job.harness.headless();
+                        let name = job.harness.name();
+                        blocking(move || exec.run_in(&inv.program, &inv.args, dir.as_deref()))
+                            .await
+                            .and_then(|r| r)
+                            .map(|t| {
+                                if headless {
+                                    t
+                                } else {
+                                    format!("Opened in {name}: read the answer there.")
+                                }
+                            })
+                    }
+                }
+            }
+        }
+    };
+    match answer {
+        Ok(text) => {
+            report.attention = findings_count(&text);
+            report.summary = format!("{}{note}", text.trim());
+        }
+        Err(e) => report.failed = Some(e),
     }
     report.finished = Utc::now();
     outcome(job, report)
@@ -578,6 +730,8 @@ mod tests {
             summary: String::new(),
             failed: None,
             seen: false,
+            kind: Default::default(),
+            attention: 0,
         };
         let out = outcome(&Job::new("j", "daily"), report);
         let (mut inbox, n) = (Inbox::default(), RecordingNotifier::default());
@@ -628,6 +782,8 @@ mod tests {
             summary: String::new(),
             failed: None,
             seen: false,
+            kind: Default::default(),
+            attention: 0,
         };
         for n in 0..3 {
             report.findings.push(Finding {
@@ -653,5 +809,83 @@ mod tests {
         quiet.notify.system = false;
         let out = outcome(&quiet, report);
         assert!(out.inbox.is_empty() && out.system.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_task_hands_your_instructions_and_the_repos_to_the_harness_and_reads_findings() {
+        let exec = Arc::new(ScriptedExec {
+            reply: Ok("- the release notes are stale\n\nFINDINGS: 2".into()),
+            ..ScriptedExec::default()
+        });
+        let policy = allowed();
+        let d = deps(None, exec.clone(), &policy);
+        let mut j = pi_job();
+        j.kind = Kind::Task;
+        j.prompt = Some("Check the release notes.".into());
+        let out = run_job(
+            &hub_with("success"),
+            &j,
+            &[info("r", false)],
+            &d,
+            Utc::now(),
+        )
+        .await;
+        let r = &out.report;
+        assert_eq!((r.kind, r.attention, r.repos), (Kind::Task, 2, 1));
+        assert!(
+            r.needs_you() && r.line().starts_with("2 need you"),
+            "{}",
+            r.line()
+        );
+        assert_eq!(out.inbox.len(), 1, "one inbox entry for the whole task");
+        assert!(out.system.is_some());
+        let call = exec.calls.lock().expect("lock")[0].clone();
+        assert!(call.contains("Check the release notes."), "{call}");
+        assert!(
+            call.contains("github.com/o/r") && call.contains("Do NOT push"),
+            "{call}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_task_without_instructions_fails_and_a_blocked_host_is_left_out() {
+        let policy = Policy::default();
+        let exec = Arc::new(ScriptedExec::default());
+        let d = deps(None, exec.clone(), &policy);
+        let mut j = pi_job();
+        j.kind = Kind::Task;
+        let out = run_job(
+            &hub_with("success"),
+            &j,
+            &[info("r", false)],
+            &d,
+            Utc::now(),
+        )
+        .await;
+        assert!(
+            out.report
+                .failed
+                .as_deref()
+                .is_some_and(|f| f.contains("no instructions"))
+        );
+        j.prompt = Some("Do it".into());
+        let out = run_job(
+            &hub_with("success"),
+            &j,
+            &[info("r", false)],
+            &d,
+            Utc::now(),
+        )
+        .await;
+        assert_eq!(out.report.repos, 0, "host has not allowed watch");
+        assert!(out.report.summary.contains("left out") || out.report.failed.is_some());
+    }
+
+    #[test]
+    fn the_findings_line_is_read_from_the_end_of_an_answer() {
+        assert_eq!(findings_count("a\nFINDINGS: 3\n"), 3);
+        assert_eq!(findings_count("**FINDINGS: 1**"), 1);
+        assert_eq!(findings_count("FINDINGS: 5\nlater words"), 5);
+        assert_eq!(findings_count("nothing"), 0);
     }
 }

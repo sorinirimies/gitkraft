@@ -209,6 +209,12 @@ pub enum PromptPurpose {
     NewWikiPage,
     /// The name of a new agent job.
     NewJob,
+    /// The name of a new CI-watch routine.
+    NewCiJob,
+    /// The schedule of the selected routine, typed.
+    AgentSchedule,
+    /// The folder the selected task starts in.
+    AgentWorkdir,
     /// The model of the selected agent job (empty: the harness default).
     AgentModel,
     /// Instructions of the selected agent job.
@@ -2437,8 +2443,23 @@ impl HubState {
             self.start_new_wiki_page(&prompt.buffer);
             return;
         }
-        if prompt.purpose == PromptPurpose::NewJob {
-            let r = self.agents.add_job(&prompt.buffer);
+        if prompt.purpose == PromptPurpose::NewJob || prompt.purpose == PromptPurpose::NewCiJob {
+            let kind = if prompt.purpose == PromptPurpose::NewJob {
+                gitkraft_hub::agent_watch::Kind::Task
+            } else {
+                gitkraft_hub::agent_watch::Kind::Ci
+            };
+            let r = self.agents.add_routine(&prompt.buffer, kind);
+            self.note(r);
+            return;
+        }
+        if prompt.purpose == PromptPurpose::AgentSchedule {
+            let r = self.agents.set_schedule(&prompt.buffer);
+            self.note(r);
+            return;
+        }
+        if prompt.purpose == PromptPurpose::AgentWorkdir {
+            let r = self.agents.set_workdir(&prompt.buffer);
             self.note(r);
             return;
         }

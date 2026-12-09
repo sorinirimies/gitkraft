@@ -13,6 +13,20 @@ pub trait Exec: Send + Sync {
     /// # Errors
     /// The program is missing, fails, or prints nothing.
     fn run(&self, program: &str, args: &[String]) -> Result<String, String>;
+
+    /// Like [`Exec::run`], starting in `dir` when given.
+    ///
+    /// # Errors
+    /// As [`Exec::run`], or `dir` is not a folder.
+    fn run_in(
+        &self,
+        program: &str,
+        args: &[String],
+        dir: Option<&std::path::Path>,
+    ) -> Result<String, String> {
+        let _ = dir;
+        self.run(program, args)
+    }
 }
 
 /// The real thing.
@@ -21,9 +35,24 @@ pub struct SystemExec;
 
 impl Exec for SystemExec {
     fn run(&self, program: &str, args: &[String]) -> Result<String, String> {
-        let out = std::process::Command::new(program)
-            .args(args)
-            .stdin(std::process::Stdio::null())
+        self.run_in(program, args, None)
+    }
+
+    fn run_in(
+        &self,
+        program: &str,
+        args: &[String],
+        dir: Option<&std::path::Path>,
+    ) -> Result<String, String> {
+        let mut cmd = std::process::Command::new(program);
+        cmd.args(args).stdin(std::process::Stdio::null());
+        if let Some(d) = dir {
+            if !d.is_dir() {
+                return Err(format!("{}: not a folder", d.display()));
+            }
+            cmd.current_dir(d);
+        }
+        let out = cmd
             .output()
             .map_err(|e| format!("{program}: {e} (is it installed and on the PATH?)"))?;
         let text = String::from_utf8_lossy(&out.stdout).trim().to_string();

@@ -585,7 +585,7 @@ impl GitkraftServer {
     }
 
     #[tool(
-        description = "The agent-watch jobs (scheduled checks of CI health over chosen projects): schedule, harness, what they watch, when they run next, and the result of the last run.",
+        description = "The routines (scheduled agent jobs over chosen projects: kind `ci` watches CI health, kind `task` runs the user's own instructions): schedule, harness, instructions, what they watch, when they run next, and the result of the last run. Also says whether the background service runs them while GitKraft is closed.",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn agent_jobs(&self) -> ToolResult {
@@ -599,8 +599,12 @@ impl GitkraftServer {
                 let last = st.history.get(&j.name).and_then(|h| h.first());
                 json!({
                     "name": j.name,
+                    "kind": j.kind.name(),
+                    "description": j.description,
                     "enabled": j.enabled,
                     "schedule": j.schedule,
+                    "prompt": j.prompt,
+                    "workdir": j.workdir,
                     "harness": j.harness.name(),
                     "model": j.model,
                     "watches": j.projects.describe(),
@@ -612,7 +616,7 @@ impl GitkraftServer {
                 })
             })
             .collect();
-        out(&json!({"jobs": jobs}))
+        out(&json!({"jobs": jobs, "service": st.service_line(), "service_on": st.service_on()}))
     }
 
     #[tool(

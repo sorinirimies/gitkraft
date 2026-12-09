@@ -34,6 +34,52 @@ pub(crate) struct AgentJobArgs {
     pub on: Option<bool>,
 }
 
+/// Create or change a routine; only what is given changes.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub(crate) struct AgentSaveArgs {
+    /// The routine's name; a new one is created.
+    pub job: String,
+    /// `ci` (watch CI and explain what is red) or `task` (run `prompt` over the projects).
+    pub kind: Option<String>,
+    /// A line about what it is for.
+    pub description: Option<String>,
+    /// When: `daily 08:00`, `weekdays 07:30`, `sat,sun 10:00`, `every 6h`.
+    pub schedule: Option<String>,
+    /// `builtin`, `pi`, `copilot`, `vscode` or `zed`.
+    pub harness: Option<String>,
+    /// The model for the harness.
+    pub model: Option<String>,
+    /// The instructions (the whole job of a task). Empty clears them.
+    pub prompt: Option<String>,
+    /// The folder a task's agent starts in.
+    pub workdir: Option<String>,
+    /// Switched on.
+    pub enabled: Option<bool>,
+    /// `all`, `public` or `private`.
+    pub visibility: Option<String>,
+    /// Only these hosts (replaces the list).
+    pub hosts: Option<Vec<String>>,
+    /// Only repositories matching these globs on `host/owner/name` (replaces the list).
+    pub include: Option<Vec<String>>,
+    /// Never these globs (replaces the list).
+    pub exclude: Option<Vec<String>>,
+    /// Include forks.
+    pub forks: Option<bool>,
+    /// Include archived repositories.
+    pub archived: Option<bool>,
+    /// Put findings in the GitKraft inbox.
+    pub inbox: Option<bool>,
+    /// Send a system notification.
+    pub system: Option<bool>,
+}
+
+/// Switch the background service.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub(crate) struct ServiceArgs {
+    /// true: routines run even when GitKraft is closed; false: only while it is open.
+    pub on: bool,
+}
+
 /// A comment on a discussion.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(crate) struct DiscussionCommentArgs {
@@ -630,5 +676,121 @@ impl GitkraftServer {
         out(
             &json!({"ok": true, "message": format!("{} is {}", a.job, if on { "on" } else { "paused" })}),
         )
+    }
+
+    #[tool(
+        description = "Create a routine or change one (only the fields given change). A routine is scheduled: kind `ci` watches the CI of its projects, kind `task` runs your `prompt` over them with the chosen harness. It never pushes, merges or edits.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    pub(crate) async fn agent_save(&self, Parameters(a): Parameters<AgentSaveArgs>) -> ToolResult {
+        use gitkraft_hub::agent_watch::{HarnessKind, Job, Kind, Visibility};
+        let mut st = self.agent_state()?;
+        let dir = st
+            .dir
+            .clone()
+            .ok_or_else(|| invalid("no config directory"))?;
+        let created = st.cfg.job(&a.job).is_none();
+        let mut job = st
+            .cfg
+            .job(&a.job)
+            .cloned()
+            .unwrap_or_else(|| Job::new(&a.job, "daily 08:00"));
+        if let Some(k) = &a.kind {
+            job.kind = Kind::parse(k).ok_or_else(|| invalid("kind is `ci` or `task`"))?;
+        }
+        if let Some(h) = &a.harness {
+            job.harness = HarnessKind::parse(h)
+                .ok_or_else(|| invalid("harness is builtin, pi, copilot, vscode or zed"))?;
+        }
+        if let Some(v) = &a.visibility {
+            job.projects.visibility = Visibility::parse(v)
+                .ok_or_else(|| invalid("visibility is all, public or private"))?;
+        }
+        if let Some(sch) = &a.schedule {
+            job.set_schedule(sch).map_err(invalid)?;
+        }
+        let some = |t: &Option<String>| t.clone().filter(|x| !x.trim().is_empty());
+        if a.description.is_some() {
+            job.description = some(&a.description);
+        }
+        if a.model.is_some() {
+            job.model = some(&a.model);
+        }
+        if a.prompt.is_some() {
+            job.prompt = some(&a.prompt);
+        }
+        if a.workdir.is_some() {
+            job.workdir = some(&a.workdir);
+        }
+        if let Some(v) = a.enabled {
+            job.enabled = v;
+        }
+        if let Some(v) = a.hosts {
+            job.projects.hosts = v;
+        }
+        if let Some(v) = a.include {
+            job.projects.include = v;
+        }
+        if let Some(v) = a.exclude {
+            job.projects.exclude = v;
+        }
+        if let Some(v) = a.forks {
+            job.projects.forks = v;
+        }
+        if let Some(v) = a.archived {
+            job.projects.archived = v;
+        }
+        if let Some(v) = a.inbox {
+            job.notify.inbox = v;
+        }
+        if let Some(v) = a.system {
+            job.notify.system = v;
+        }
+        let warning = job
+            .incomplete()
+            .then_some("a task needs `prompt`: it fails until it has instructions");
+        match st.cfg.job_mut(&a.job) {
+            Some(slot) => *slot = job,
+            None => st.cfg.add(job).map_err(invalid)?,
+        }
+        st.cfg.save(&dir).map_err(invalid)?;
+        out(&json!({
+            "ok": true,
+            "created": created,
+            "message": format!("{} {}", a.job, if created { "created" } else { "saved" }),
+            "warning": warning,
+        }))
+    }
+
+    #[tool(
+        description = "Delete a routine (its reports stay on disk).",
+        annotations(read_only_hint = false, destructive_hint = true)
+    )]
+    pub(crate) async fn agent_delete(&self, Parameters(a): Parameters<AgentJobArgs>) -> ToolResult {
+        let mut st = self.agent_state()?;
+        let dir = st
+            .dir
+            .clone()
+            .ok_or_else(|| invalid("no config directory"))?;
+        if !st.cfg.remove(&a.job) {
+            return Err(invalid(format!("no job `{}`", a.job)));
+        }
+        st.cfg.save(&dir).map_err(invalid)?;
+        out(&json!({"ok": true, "message": format!("{} deleted", a.job)}))
+    }
+
+    #[tool(
+        description = "Switch the background service on or off. On: a tick every minute (launchd, systemd or a scheduled task) runs due routines even when GitKraft is closed. It changes the user's login services, so ask first.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    pub(crate) async fn agent_service_set(
+        &self,
+        Parameters(a): Parameters<ServiceArgs>,
+    ) -> ToolResult {
+        let mut st = self.agent_state()?;
+        let msg = st
+            .set_service(a.on)
+            .map_err(|e| failed("agent_service_set", e))?;
+        out(&json!({"ok": true, "message": msg, "status": st.service_line()}))
     }
 }

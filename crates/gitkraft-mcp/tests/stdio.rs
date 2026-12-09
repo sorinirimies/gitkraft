@@ -151,6 +151,9 @@ fn read_tools_are_marked_read_only() {
             "reorder_card",
             "agent_run",
             "agent_set_enabled",
+            "agent_save",
+            "agent_delete",
+            "agent_service_set",
         ];
         assert_eq!(ro, Some(!writes.contains(&name)), "{name}: {t}");
     }

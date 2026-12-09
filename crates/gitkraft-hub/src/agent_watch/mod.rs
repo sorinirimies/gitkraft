@@ -4,7 +4,8 @@
 //!
 //! The pieces are plain data and pure functions so every front-end shares them:
 //! [`config`] (jobs on disk), [`schedule`] (when a job is due), [`select`] (which repositories),
-//! [`scan`] (what is red), [`harness`] (who looks at it) and [`run`] (one job from start to report).
+//! [`scan`] (what is red), [`harness`] (who looks at it), [`run`] (one job from start to report) and
+//! [`service`] (the background tick that runs them while no GitKraft is open).
 
 pub mod app;
 pub mod config;
@@ -13,17 +14,18 @@ pub mod run;
 pub mod scan;
 pub mod schedule;
 pub mod select;
+pub mod service;
 pub mod state;
 pub mod store;
 
 use chrono::{DateTime, Local, NaiveDateTime};
 
-pub use config::{AgentWatch, HarnessKind, Job, Notify};
+pub use config::{AgentWatch, HarnessKind, Job, Kind, Notify};
 pub use run::{Deps, Outcome, announce, execute, run_and_file, run_job};
 pub use scan::{Finding, FindingKind, Scan};
 pub use schedule::Schedule;
 pub use select::{Selector, Visibility};
-pub use state::{AgentAction, AgentsState, Flag, Pane};
+pub use state::{AgentAction, AgentsState, Flag, JobEdit, Pane};
 pub use store::{Lease, Report, Store};
 
 /// The local wall-clock time of `t`, what schedules are written in.
@@ -83,6 +85,8 @@ mod tests {
                 summary: String::new(),
                 failed: None,
                 seen: false,
+                kind: Default::default(),
+                attention: 0,
             })
             .expect("save");
         let now2 = local(started) + chrono::Duration::minutes(30);

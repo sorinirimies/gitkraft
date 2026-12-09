@@ -147,9 +147,30 @@ pub fn entries_for(hub: &HubState) -> Vec<Entry> {
         e("Section: move right", '}', d),
         e("Go to pulse", 'p', d),
         e("Go to SSH keys", 'K', d),
-        e("Go to agents (scheduled CI watchers)", 'J', d),
+        e(
+            "Go to routines (scheduled AI tasks and CI watchers)",
+            'J',
+            d,
+        ),
         e("Agents: run the selected job now", 'r', View::Agents),
-        e("Agents: create a job", 'n', View::Agents),
+        e(
+            "Routines: create a task (your instructions)",
+            'n',
+            View::Agents,
+        ),
+        e("Routines: create a CI watch", 'N', View::Agents),
+        e("Routines: type the schedule", 't', View::Agents),
+        e(
+            "Routines: switch between task and CI watch",
+            'c',
+            View::Agents,
+        ),
+        e("Routines: folder a task starts in", 'w', View::Agents),
+        e(
+            "Routines: run even when GitKraft is closed (on/off)",
+            'b',
+            View::Agents,
+        ),
         e("Agents: pause or resume the job", 'e', View::Agents),
         e("Agents: next schedule", 's', View::Agents),
         e(

@@ -270,6 +270,16 @@ pub enum HubMessage {
     AgentSetGlobs,
     /// Create the job named in the box.
     AgentAdd,
+    /// The schedule box changed.
+    AgentScheduleInput(String),
+    /// Save the schedule box on the selected routine.
+    AgentSetSchedule,
+    /// The folder box changed.
+    AgentWorkdirInput(String),
+    /// Save the folder box on the selected routine.
+    AgentSetWorkdir,
+    /// Create the next routine as the other kind.
+    AgentNewKind,
     /// Save the model box on the selected job.
     AgentSetModel,
     /// Reload jobs, reports and the repository list.
@@ -544,6 +554,12 @@ pub struct HubState {
     pub agent_prompt: String,
     /// The globs box.
     pub agent_globs: String,
+    /// The schedule box.
+    pub agent_schedule: String,
+    /// The folder box.
+    pub agent_workdir: String,
+    /// What the next created routine does.
+    pub agent_new_kind: gitkraft_hub::agent_watch::Kind,
     /// Discussions and wiki.
     pub community: CommunityState,
     /// Status line text and success flag.
@@ -603,6 +619,9 @@ impl HubState {
             agent_confirm_delete: false,
             agent_prompt: String::new(),
             agent_globs: String::new(),
+            agent_schedule: String::new(),
+            agent_workdir: String::new(),
+            agent_new_kind: gitkraft_hub::agent_watch::Kind::Task,
             community: CommunityState::default(),
             notice: None,
             ready: false,
@@ -1206,6 +1225,8 @@ impl HubState {
                     gitkraft_hub::agent_watch::AgentAction::SelectJob(_)
                         | gitkraft_hub::agent_watch::AgentAction::AddJob(_)
                         | gitkraft_hub::agent_watch::AgentAction::DeleteJob
+                        | gitkraft_hub::agent_watch::AgentAction::NextSchedule
+                        | gitkraft_hub::agent_watch::AgentAction::SetSchedule(_)
                 ) {
                     self.sync_agent_inputs();
                 }
@@ -1240,11 +1261,32 @@ impl HubState {
             }
             HubMessage::AgentAdd => {
                 let name = std::mem::take(&mut self.agent_name);
-                let r = self
-                    .agents
-                    .apply(&gitkraft_hub::agent_watch::AgentAction::AddJob(name));
-                self.agent_model.clear();
+                let r = self.agents.add_routine(&name, self.agent_new_kind);
+                self.sync_agent_inputs();
                 self.agent_note(r);
+                Task::none()
+            }
+            HubMessage::AgentScheduleInput(t) => {
+                self.agent_schedule = t;
+                Task::none()
+            }
+            HubMessage::AgentSetSchedule => {
+                let r = self.agents.set_schedule(&self.agent_schedule);
+                self.sync_agent_inputs();
+                self.agent_note(r);
+                Task::none()
+            }
+            HubMessage::AgentWorkdirInput(t) => {
+                self.agent_workdir = t;
+                Task::none()
+            }
+            HubMessage::AgentSetWorkdir => {
+                let r = self.agents.set_workdir(&self.agent_workdir);
+                self.agent_note(r);
+                Task::none()
+            }
+            HubMessage::AgentNewKind => {
+                self.agent_new_kind = self.agent_new_kind.next();
                 Task::none()
             }
             HubMessage::AgentSetModel => {
@@ -2722,6 +2764,8 @@ impl HubState {
             .map(gitkraft_hub::review_ai::to_one_line)
             .unwrap_or_default();
         self.agent_globs = self.agents.globs_text();
+        self.agent_schedule = job.map(|j| j.schedule.clone()).unwrap_or_default();
+        self.agent_workdir = job.and_then(|j| j.workdir.clone()).unwrap_or_default();
     }
 
     fn agent_note(&mut self, r: Result<String, String>) {

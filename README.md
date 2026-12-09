@@ -270,10 +270,15 @@ to the draft. It never commits for you: `git commit -e -m "$(gitkraft-tui commit
 A forced merge is not offered here; use the UI, where it is a deliberate act. `notify`, `login`,
 `logout`, `clone` and `ssh` are described under their own sections.
 
-### Agent-watch: scheduled agents that watch your CI
+### Routines: scheduled AI agents (CI watches and your own tasks)
 
-Jobs in `agent-watch.toml` (config dir, no secrets) check the CI of the repositories you pick on any
-forge, public and private, and tell you when something is red. A job has a schedule (`daily 08:00`,
+Routines are defined in `agent-watch.toml` (config dir, no secrets) and run on a schedule over the
+repositories you pick, on any forge, public and private. Two kinds: a **CI watch** (`kind = "ci"`)
+checks the CI and tells you when something is red; a **task** (`kind = "task"`) hands *your own
+instructions* plus the projects in scope to the agent, optionally starting in a folder (`workdir`),
+and the answer is the report (its last `FINDINGS: N` line says how many items need you; the agent is
+told to only read). Every front-end (GUI, TUI, web, `gitkraft-tui agents …`, MCP) finds the same
+routines and can create, edit, enable, disable, run and delete them. A job has a schedule (`daily 08:00`,
 `mon-fri 07:30`, `weekly`, `every 6h`; a slot missed while the machine slept is run once on wake), a
 selection (hosts, public/private/all, `host/owner/name` globs to include and exclude; forks and
 archived repos off by default) and a harness: GitKraft's own model, `pi -p`, the Copilot CLI, or VS
@@ -290,14 +295,22 @@ harness, visibility and host, `m` model, `p` instructions, `/` globs, `n`/`d` cr
 first), `l` opens the report. The GUI has the same view (**Agents** tab, checkbox picker, buttons,
 input boxes) and so does the web page (`/agents`, with an unread badge in the nav); all three share
 one state and one set of actions from `gitkraft-hub`. While any of them is open it runs due jobs itself
-(`u` or the pause button switches that off); the optional service covers the closed case. The GUI and web list each job's recent reports and open any of them. Not in the
+(`u` or the pause button switches that off). **To run with GitKraft closed, turn on the background
+service**: one switch in the GUI (button), the TUI (`b`), the web page ("Run when GitKraft is closed"),
+`gitkraft-tui agents service install` or the MCP tool `agent_service_set`. It installs a per-minute
+launchd agent (macOS), systemd user timer (Linux) or scheduled task (Windows) that runs
+`gitkraft-tui agents run-due`, with a `PATH` that finds `pi`, `gh` and friends. Each tick is noted, so
+every front-end says whether the service is alive. In the TUI hub: `n` new task, `N` new CI watch,
+`t` type the schedule, `c` kind, `w` folder. The GUI and web list each job's recent reports and open any of them. Not in the
 apps yet: live output while a job runs, and reading the `projects-ci-doctor` skill's own reports.
 
 ```sh
 gitkraft-tui agents add oss --schedule "mon-fri 07:30" --harness pi --visibility public --host github.com
 gitkraft-tui agents repos oss        # what it would watch
 gitkraft-tui agents run oss --dry-run
-gitkraft-tui agents install          # a per-minute launchd / systemd tick: `agents run-due`
+gitkraft-tui agents add digest --kind task --schedule "weekdays 08:15" --harness pi \
+  --prompt "Summarise what merged yesterday and list pull requests waiting on me" --workdir ~/code/app
+gitkraft-tui agents service install  # run routines with GitKraft closed (also: status, uninstall)
 gitkraft-tui agents list | reports oss | report oss --nth 1
 gitkraft-tui agents edit oss --forks false --inbox false --clear-globs --include 'github.com/me/*'
 ```
@@ -330,7 +343,7 @@ the checkout it starts in is the default repository, so `repo` can be left out.
 | `boards` | GitHub Projects (v2) or GitLab issue boards: columns of cards |
 | `wiki` | the wiki of a repo: page list or one page (GitHub wikis are read through their git repository) |
 | `activity_day` | what you did on one calendar day, over every account |
-| `agent_jobs`, `agent_report` | the agent-watch jobs with next run and last result; one report (does not mark it seen) |
+| `agent_jobs`, `agent_report` | the routines (kind, schedule, instructions) with next run, last result and whether the background service runs; one report (does not mark it seen) |
 
 | Write (`--write`) | |
 |---|---|
@@ -339,7 +352,8 @@ the checkout it starts in is the default repository, so `repo` can be left out.
 | `merge_pull_request` | now, `when_green` or `queue`; merge, squash or rebase. `force` also needs `--allow-force` |
 | `update_branch`, `cancel_auto_merge` | |
 | `ci_rerun`, `ci_cancel`, `dispatch_workflow` | inputs are checked against the workflow file |
-| `agent_run`, `agent_set_enabled` | run an agent-watch job now (it may start the job's local agent; nothing is pushed or merged), or pause and resume it |
+| `agent_run`, `agent_set_enabled` | run a routine now (it may start the job's local agent; nothing is pushed or merged), or pause and resume it |
+| `agent_save`, `agent_delete`, `agent_service_set` | create or change a routine (only the fields given), delete one, turn the background service on or off |
 
 Prompts (slash commands in clients that show them): `fix_failing_ci`, `review_queue`,
 `review_pull_request`, `catch_up`, `triage_issues`, and `release_notes` with `--write`. They only tell the

@@ -160,8 +160,8 @@ fn top_bar<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
             tab("Discussions & wiki".into(), HubView::Community),
             tab(
                 match hub.agents.unseen() {
-                    0 => "Agents".into(),
-                    n => format!("Agents ●{n}"),
+                    0 => "Routines".into(),
+                    n => format!("Routines ●{n}"),
                 },
                 HubView::Agents
             ),
@@ -1567,7 +1567,7 @@ fn agents<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
     }
     if a.cfg.jobs.is_empty() {
         jobs = jobs.push(
-            text("No jobs yet. Name one below: it checks the CI of the repositories you pick, on a schedule.")
+            text("No routines yet. Name one below: a task runs your instructions on a schedule, a CI watch explains what is red.")
                 .size(13)
                 .color(c.text_secondary),
         );
@@ -1606,6 +1606,7 @@ fn agents<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
                     .size(13)
                     .color(mark_color),
                     text(job.name.clone()).size(13).color(c.text_primary),
+                    text(job.kind.name()).size(11).color(c.accent),
                     text(job.schedule.clone()).size(12).color(c.text_secondary),
                 ]
                 .spacing(8),
@@ -1630,7 +1631,7 @@ fn agents<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
         });
         jobs = jobs.push(mouse_area(line).on_press(HubMessage::Agent(A::SelectJob(i))));
     }
-    let mut add = button(text("Add job").size(12).color(c.text_primary))
+    let mut add = button(text("Create").size(12).color(c.text_primary))
         .style(theme::toolbar_button)
         .padding([4, 10]);
     if !hub.agent_name.trim().is_empty() {
@@ -1656,7 +1657,7 @@ fn agents<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
     let mut left = column![
         row![
             text(format!(
-                "Jobs · scheduler {}",
+                "Routines · scheduler {}",
                 if a.auto { "on" } else { "off" }
             ))
             .size(14)
@@ -1675,13 +1676,35 @@ fn agents<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
         ]
         .spacing(6)
         .align_y(Alignment::Center),
+        container(
+            column![
+                text(a.service_line().unwrap_or_default())
+                    .size(11)
+                    .color(c.text_secondary),
+                small(
+                    if a.service_on() {
+                        "Turn the background service off"
+                    } else {
+                        "Run routines when GitKraft is closed"
+                    }
+                    .into(),
+                    Some(HubMessage::Agent(A::Service(!a.service_on())))
+                ),
+            ]
+            .spacing(4)
+        )
+        .padding([4, 0]),
         scrollable(jobs).height(Length::Fill),
         row![
-            text_input("new job name", &hub.agent_name)
+            text_input("new routine name", &hub.agent_name)
                 .on_input(HubMessage::AgentName)
                 .on_submit(HubMessage::AgentAdd)
                 .size(13)
                 .width(Length::Fill),
+            small(
+                format!("Kind: {}", hub.agent_new_kind.name()),
+                Some(HubMessage::AgentNewKind)
+            ),
             add,
         ]
         .spacing(6),
@@ -1762,7 +1785,7 @@ fn agents<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
                 )]
             };
             let hint = if job.harness.headless() {
-                "Findings go to the harness only on hosts that allowed it: gitkraft-tui ai-allow HOST watch"
+                "Read-only. A host must allow it first: gitkraft-tui ai-allow HOST watch"
             } else {
                 "This harness opens an editor with the prompt: no answer comes back here"
             };
@@ -1787,8 +1810,8 @@ fn agents<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
                 .push(
                     row![
                         small(
-                            format!("Schedule: {}", job.schedule),
-                            Some(HubMessage::Agent(A::NextSchedule))
+                            format!("Kind: {}", job.kind.name()),
+                            Some(HubMessage::Agent(A::SetKind(job.kind.next())))
                         ),
                         small(
                             format!("Harness: {}", job.harness.name()),
@@ -1809,6 +1832,24 @@ fn agents<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
                     text(format!("next run {}", AgentsState::when(next)))
                         .size(11)
                         .color(c.text_secondary),
+                )
+                .push(
+                    row![
+                        text_input(
+                            "when: daily 08:00 · weekdays 07:30 · every 6h",
+                            &hub.agent_schedule
+                        )
+                        .on_input(HubMessage::AgentScheduleInput)
+                        .on_submit(HubMessage::AgentSetSchedule)
+                        .size(13)
+                        .width(Length::Fill),
+                        small("Save time".into(), Some(HubMessage::AgentSetSchedule)),
+                        small(
+                            "Next preset".into(),
+                            Some(HubMessage::Agent(A::NextSchedule))
+                        ),
+                    ]
+                    .spacing(6),
                 )
                 .push(
                     row![
@@ -1835,6 +1876,24 @@ fn agents<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
                     ]
                     .spacing(6),
                 )
+                .push(if job.kind == gitkraft_hub::agent_watch::Kind::Task {
+                    Element::from(
+                        row![
+                            text_input(
+                                "starts in folder (empty: a temp folder)",
+                                &hub.agent_workdir
+                            )
+                            .on_input(HubMessage::AgentWorkdirInput)
+                            .on_submit(HubMessage::AgentSetWorkdir)
+                            .size(13)
+                            .width(Length::Fill),
+                            small("Save folder".into(), Some(HubMessage::AgentSetWorkdir)),
+                        ]
+                        .spacing(6),
+                    )
+                } else {
+                    Element::from(Space::new())
+                })
                 .push(
                     row![
                         text_input("globs: github.com/me/** !*/*/old", &hub.agent_globs)
@@ -2342,6 +2401,8 @@ mod tests {
                 summary: "all green".into(),
                 failed: None,
                 seen: false,
+                kind: Default::default(),
+                attention: 0,
             })
             .expect("save");
         hub.agents.reload();

@@ -69,6 +69,56 @@ impl HarnessKind {
     }
 }
 
+/// What a routine does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// Scan the CI of the projects and hand what is red to the harness.
+    #[default]
+    Ci,
+    /// Your own instructions: the harness gets them with the projects in scope and answers.
+    Task,
+}
+
+impl Kind {
+    /// Every kind.
+    pub const ALL: [Self; 2] = [Self::Ci, Self::Task];
+
+    /// The word used in the file and on the command line.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ci => "ci",
+            Self::Task => "task",
+        }
+    }
+
+    /// What it is, in words.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ci => "CI watch: explains what is red",
+            Self::Task => "Task: runs your instructions",
+        }
+    }
+
+    /// The other kind.
+    #[must_use]
+    pub fn next(self) -> Self {
+        match self {
+            Self::Ci => Self::Task,
+            Self::Task => Self::Ci,
+        }
+    }
+
+    /// The kind called `s` (`ci`, `task`).
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        let s = s.trim().to_ascii_lowercase();
+        Self::ALL.into_iter().find(|k| k.name() == s)
+    }
+}
+
 /// Where a finding is announced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notify {
@@ -111,6 +161,12 @@ pub struct Job {
     /// Switched on.
     #[serde(default = "yes")]
     pub enabled: bool,
+    /// What it does: watch the CI, or run your own instructions.
+    #[serde(default)]
+    pub kind: Kind,
+    /// A line about what the routine is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     /// When it runs: `daily 08:00`, `mon-fri 07:30`, `every 6h`.
     pub schedule: String,
     /// Which repositories.
@@ -122,9 +178,12 @@ pub struct Job {
     /// The model the harness uses (`provider/id` for pi); the harness default when empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// Replaces the built-in instructions.
+    /// The instructions: replaces the built-in ones of a CI watch, is the whole task of a task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
+    /// The folder a task's agent starts in (a checkout, say); the temp folder when empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workdir: Option<String>,
     /// Where findings are announced.
     #[serde(default)]
     pub notify: Notify,
@@ -137,11 +196,14 @@ impl Job {
         Self {
             name: name.to_string(),
             enabled: true,
+            kind: Kind::default(),
+            description: None,
             schedule: schedule.to_string(),
             projects: Selector::default(),
             harness: HarnessKind::default(),
             model: None,
             prompt: None,
+            workdir: None,
             notify: Notify::default(),
         }
     }
@@ -150,6 +212,22 @@ impl Job {
     pub fn next_schedule(&mut self) {
         let i = SCHEDULES.iter().position(|s| *s == self.schedule);
         self.schedule = SCHEDULES[i.map_or(0, |i| (i + 1) % SCHEDULES.len())].to_string();
+    }
+
+    /// Sets the schedule to `text`, as typed.
+    ///
+    /// # Errors
+    /// Says what is wrong with `text`; the old schedule stays.
+    pub fn set_schedule(&mut self, text: &str) -> Result<(), String> {
+        let parsed = Schedule::parse(text)?;
+        self.schedule = parsed.describe();
+        Ok(())
+    }
+
+    /// Is it a task with nothing to do (no instructions)?
+    #[must_use]
+    pub fn incomplete(&self) -> bool {
+        self.kind == Kind::Task && self.prompt.as_deref().is_none_or(|p| p.trim().is_empty())
     }
 
     /// The parsed schedule.

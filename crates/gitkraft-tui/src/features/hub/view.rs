@@ -280,9 +280,9 @@ fn render_title(
     x += brand.len() as u16;
     let unseen = hub.agents.unseen();
     let agents_label = if unseen > 0 {
-        format!(" Agents ●{unseen} ")
+        format!(" Routines ●{unseen} ")
     } else {
-        " Agents ".to_string()
+        " Routines ".to_string()
     };
     for (view, label) in [
         (View::Dashboard, " Dashboard "),
@@ -1917,7 +1917,9 @@ fn hints(hub: &HubState) -> &'static str {
     }
     // The long list of actions lives behind `?` so the bar stays quiet.
     match hub.view {
-        View::Agents => "j/k select · Tab jobs/repos · space check · r run · ? actions · q back",
+        View::Agents => {
+            "j/k select · n new task · t time · c kind · b background service · r run · ? actions · q back"
+        }
         View::Keys => "j/k select · ? actions · Tab dashboard · q back",
         View::Community => "j/k select · Enter open · d/w/b tabs · ? actions · q back",
         View::Pulse => "click a day or ←→↑↓ · [ ] repo · ? actions · q back",
@@ -1953,7 +1955,12 @@ fn render_status(hub: &HubState, frame: &mut Frame, area: Rect, theme: &UiTheme)
             PromptPurpose::DiscussionReply => "reply: N text (N is the [n] of the comment)",
             PromptPurpose::MoveCard => "move the card to column",
             PromptPurpose::NewWikiPage => "title of the new wiki page",
-            PromptPurpose::NewJob => "name of the new agent job",
+            PromptPurpose::NewJob => "name of the new task routine",
+            PromptPurpose::NewCiJob => "name of the new CI-watch routine",
+            PromptPurpose::AgentSchedule => {
+                "when: daily 08:00 · weekdays 07:30 · sat,sun 10:00 · every 6h"
+            }
+            PromptPurpose::AgentWorkdir => "folder the task starts in (empty: a temp folder)",
             PromptPurpose::AgentModel => "model for this job (empty: the harness default)",
             PromptPurpose::AgentPrompt => {
                 "instructions for the agent (empty: built-in; ⏎ = line break)"
@@ -2074,6 +2081,8 @@ mod tests {
                 summary: "s".into(),
                 failed: None,
                 seen: false,
+                kind: Default::default(),
+                attention: 0,
             })
             .expect("save");
         a.reload();
@@ -2082,7 +2091,7 @@ mod tests {
         let mut app = app_with(hub);
         let text = draw(&mut app, 150, 36);
         for want in [
-            "Agents ●1",
+            "Routines ●1",
             "oss",
             "daily 08:00",
             "never ran",
@@ -2116,7 +2125,7 @@ mod tests {
         let mut app = app_with(hub);
         let text = draw(&mut app, 120, 24);
         assert!(
-            text.contains("No jobs yet") && text.contains("n creates one"),
+            text.contains("No routines yet") && text.contains("n creates a task"),
             "{text}"
         );
         assert!(text.contains("Press R"), "{text}");

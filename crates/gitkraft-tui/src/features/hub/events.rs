@@ -491,6 +491,43 @@ fn agents_key(hub: &mut HubState, key: KeyEvent) -> Outcome {
             });
             return Outcome::Stay;
         }
+        KeyCode::Char('N') => {
+            hub.prompt = Some(Prompt {
+                purpose: PromptPurpose::NewCiJob,
+                buffer: String::new(),
+            });
+            return Outcome::Stay;
+        }
+        KeyCode::Char('t') => {
+            hub.prompt = Some(Prompt {
+                purpose: PromptPurpose::AgentSchedule,
+                buffer: hub
+                    .agents
+                    .job()
+                    .map(|j| j.schedule.clone())
+                    .unwrap_or_default(),
+            });
+            return Outcome::Stay;
+        }
+        KeyCode::Char('w') => {
+            hub.prompt = Some(Prompt {
+                purpose: PromptPurpose::AgentWorkdir,
+                buffer: hub
+                    .agents
+                    .job()
+                    .and_then(|j| j.workdir.clone())
+                    .unwrap_or_default(),
+            });
+            return Outcome::Stay;
+        }
+        KeyCode::Char('c') => match hub.agents.job().map(|j| j.kind.next()) {
+            Some(k) => hub.agents.set_kind(k),
+            None => Err("no routine selected: press n to create one".to_string()),
+        },
+        KeyCode::Char('b') => {
+            let on = !hub.agents.service_on();
+            hub.agents.set_service(on)
+        }
         KeyCode::Char('d') | KeyCode::Delete => {
             hub.ask(Action::DeleteJob);
             return Outcome::Stay;

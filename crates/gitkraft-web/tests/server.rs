@@ -584,7 +584,7 @@ async fn the_agents_page_lists_repositories_and_a_job_is_added_configured_and_sa
     );
     let page = get(h.addr, "/agents").await;
     assert_eq!(page.status, 200);
-    assert!(page.body.contains("No jobs yet"), "{}", page.body);
+    assert!(page.body.contains("No routines yet"), "{}", page.body);
     let post = |body: &'static str| request(h.addr, "POST", "/api/action", body);
     let r = post(r#"{"action":"agent_add","name":"oss"}"#).await;
     assert_eq!(r.status, 200, "{}", r.body);
@@ -636,11 +636,12 @@ async fn the_agents_page_lists_repositories_and_a_job_is_added_configured_and_sa
     );
     let page = get(h.addr, "/agents").await;
     for want in [
-        "Delete job",
+        "Delete",
         "be brief",
         "github.com/me/** !*/*/old",
         "Save globs",
-        "Save instructions",
+        "Run when GitKraft is closed",
+        "rt-schedule",
     ] {
         assert!(page.body.contains(want), "{want}");
     }
@@ -648,7 +649,6 @@ async fn the_agents_page_lists_repositories_and_a_job_is_added_configured_and_sa
         "oss",
         "mon-fri 07:30",
         "☑ github.com/me/a",
-        "Harness: builtin",
         "m1",
         "☐ system notification",
         "☑ inbox",
@@ -666,7 +666,12 @@ async fn the_agents_page_lists_repositories_and_a_job_is_added_configured_and_sa
         post(r#"{"action":"agent","op":"delete_job"}"#).await.status,
         200
     );
-    assert!(get(h.addr, "/agents").await.body.contains("No jobs yet"));
+    assert!(
+        get(h.addr, "/agents")
+            .await
+            .body
+            .contains("No routines yet")
+    );
 }
 
 fn filed(job: &str, minute: u32, findings: usize) -> gitkraft_hub::agent_watch::Report {
@@ -700,6 +705,8 @@ fn filed(job: &str, minute: u32, findings: usize) -> gitkraft_hub::agent_watch::
         summary: format!("summary-{minute}"),
         failed: None,
         seen: false,
+        kind: Default::default(),
+        attention: 0,
     }
 }
 
@@ -715,7 +722,7 @@ async fn the_agents_page_shows_the_report_history_and_an_unread_badge_until_it_i
     store.save(&filed("oss", 1, 0)).expect("older");
     store.save(&filed("oss", 2, 2)).expect("newer");
     // another page carries the badge, and visiting Agents clears it
-    assert!(get(h.addr, "/keys").await.body.contains("Agents ●1"));
+    assert!(get(h.addr, "/keys").await.body.contains("Routines ●1"));
     let page = get(h.addr, "/agents").await;
     assert!(
         page.body.contains("summary-2") || page.body.contains("workflow-0"),
@@ -723,7 +730,7 @@ async fn the_agents_page_shows_the_report_history_and_an_unread_badge_until_it_i
         page.body
     );
     assert!(!page.body.contains("summary-1"));
-    assert!(!get(h.addr, "/keys").await.body.contains("Agents ●"));
+    assert!(!get(h.addr, "/keys").await.body.contains("Routines ●"));
     // the older report is one click away
     assert_eq!(
         post(r#"{"action":"agent","op":{"pick_report":1}}"#)
@@ -755,7 +762,7 @@ async fn running_an_agent_job_from_the_web_files_a_report() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     assert!(found, "a run files a report even when nothing is red");
-    assert!(get(h.addr, "/agents").await.body.contains("Report"));
+    assert!(get(h.addr, "/agents").await.body.contains("Latest report"));
 }
 
 #[tokio::test]
@@ -2048,5 +2055,43 @@ async fn a_review_batch_reaches_the_forge_as_one_review() {
             && b.contains("\"RIGHT\"")
             && b.contains("see inline"),
         "{b}"
+    );
+}
+
+#[tokio::test]
+async fn a_task_is_created_edited_as_a_whole_with_a_typed_schedule_and_the_form_refuses_a_bad_one()
+{
+    let h = start().await;
+    let post = |body: String| async move { request(h.addr, "POST", "/api/action", &body).await };
+    let r = post(r#"{"action":"agent_add","name":"digest","kind":"task"}"#.into()).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = post(
+        r#"{"action":"agent","op":{"edit":{"kind":"task","harness":"pi","schedule":"weekdays 08:15","prompt":"Summarise\nyesterday","workdir":"/tmp","description":"morning digest"}}}"#.into(),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let page = get(h.addr, "/agents").await;
+    for want in [
+        "digest",
+        "weekdays 08:15",
+        "Summarise",
+        "morning digest",
+        "Run now",
+        "Turn on",
+    ] {
+        assert!(page.body.contains(want), "{want}");
+    }
+    let r = post(r#"{"action":"agent","op":{"edit":{"schedule":"whenever"}}}"#.into()).await;
+    assert_eq!(r.status, 400, "{}", r.body);
+    assert_eq!(
+        post(r#"{"action":"agent_add","name":"x","kind":"magic"}"#.into())
+            .await
+            .status,
+        400
+    );
+    let saved = std::fs::read_to_string(h.dir.path().join("cfg/agent-watch.toml")).expect("saved");
+    assert!(
+        saved.contains("kind = \"task\"") && saved.contains("weekdays 08:15"),
+        "{saved}"
     );
 }

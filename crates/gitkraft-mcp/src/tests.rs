@@ -86,6 +86,9 @@ fn read_only_servers_have_no_write_tools_and_write_servers_have_all() {
         "reorder_card",
         "agent_run",
         "agent_set_enabled",
+        "agent_save",
+        "agent_delete",
+        "agent_service_set",
     ] {
         assert!(
             !names.iter().any(|n| n == t),
@@ -891,4 +894,87 @@ async fn agent_write_tools_pause_a_job_and_run_one() {
         .await
         .is_err()
     );
+}
+
+#[tokio::test]
+async fn agent_save_creates_a_task_changes_only_what_is_given_and_delete_removes_it() {
+    use crate::write::{AgentJobArgs as J, AgentSaveArgs as A};
+    let (s, dir, _) = agents_rig(write());
+    let save = |f: &dyn Fn(&mut A)| {
+        let mut a = A {
+            job: "digest".into(),
+            kind: None,
+            description: None,
+            schedule: None,
+            harness: None,
+            model: None,
+            prompt: None,
+            workdir: None,
+            enabled: None,
+            visibility: None,
+            hosts: None,
+            include: None,
+            exclude: None,
+            forks: None,
+            archived: None,
+            inbox: None,
+            system: None,
+        };
+        f(&mut a);
+        a
+    };
+    let v = json(
+        &s.agent_save(Parameters(save(&|a| {
+            a.kind = Some("task".into());
+            a.schedule = Some("weekdays 08:15".into());
+        })))
+        .await
+        .expect("create"),
+    );
+    assert_eq!(v["created"], true);
+    assert!(
+        v["warning"].as_str().is_some_and(|w| w.contains("prompt")),
+        "{v}"
+    );
+    s.agent_save(Parameters(save(&|a| {
+        a.prompt = Some("Summarise yesterday".into())
+    })))
+    .await
+    .expect("prompt");
+    let j = json(&s.agent_jobs().await.expect("jobs"));
+    let digest = j["jobs"]
+        .as_array()
+        .expect("jobs")
+        .iter()
+        .find(|x| x["name"] == "digest")
+        .expect("digest")
+        .clone();
+    assert_eq!(digest["kind"], "task");
+    assert_eq!(digest["schedule"], "weekdays 08:15", "the schedule stayed");
+    assert_eq!(digest["prompt"], "Summarise yesterday");
+    assert!(
+        s.agent_save(Parameters(save(&|a| a.schedule = Some("whenever".into()))))
+            .await
+            .is_err()
+    );
+    assert!(
+        s.agent_save(Parameters(save(&|a| a.kind = Some("magic".into()))))
+            .await
+            .is_err()
+    );
+    s.agent_delete(Parameters(J {
+        job: "digest".into(),
+        on: None,
+    }))
+    .await
+    .expect("delete");
+    assert!(
+        s.agent_delete(Parameters(J {
+            job: "digest".into(),
+            on: None
+        }))
+        .await
+        .is_err()
+    );
+    let _ = dir;
 }

@@ -106,6 +106,17 @@ details.file .diff{border:0;border-radius:0;border-top:1px solid var(--border)}
 .pbar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:20;display:flex;gap:10px;align-items:center;padding:10px 16px;background:var(--surface);border:1px solid var(--accent);border-radius:999px;box-shadow:0 6px 30px #0008}
 .pdlg{position:fixed;right:24px;bottom:76px;width:min(440px,calc(100vw - 32px));z-index:21;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px;box-shadow:0 10px 40px #000a}
 .pdlg .rad{display:block;margin:6px 0}.pdlg .bar{margin-top:10px}
+.svc .bar{margin:6px 0 0}
+.rt{display:grid;grid-template-columns:minmax(260px,340px) 1fr;gap:16px;align-items:start}
+.rtlist{display:grid;gap:8px}
+button.rcard{display:block;width:100%;text-align:left;padding:10px 12px;margin:0;line-height:1.35}
+button.rcard+button.rcard{margin-left:0}
+button.rcard.sel{border-color:var(--accent);background:var(--sel)}
+.rtedit .panel:first-child{margin-top:0}
+.rtedit h2{margin:0}
+.newrt .bar input{flex:1 1 140px}
+button.chip{cursor:pointer;margin:0;padding:0 8px}
+@media(max-width:860px){.rt{grid-template-columns:1fr}}
 .note{padding:6px 10px;border-radius:6px;background:var(--sel);margin:8px 0}
 "#;
 
@@ -365,11 +376,18 @@ function gkCreate(f){
   act(p).finally(()=>{b.disabled=false;b.textContent='Create';});
   return false;
 }
+function rtSave(b){
+  const v=id=>{const e=document.getElementById(id);return e?e.value:'';};
+  const edit={kind:v('rt-kind'),harness:v('rt-harness'),schedule:v('rt-schedule'),model:v('rt-model'),prompt:v('rt-prompt'),workdir:v('rt-workdir'),description:v('rt-desc')};
+  act({action:'agent',op:{edit:edit}});
+}
+document.addEventListener('DOMContentLoaded',()=>document.querySelectorAll('select[data-v]').forEach(s=>{s.value=s.dataset.v;}));
 function actBtn(b){
   const p=JSON.parse(b.dataset.act);
   const field=b.dataset.field||'body';
   if(b.dataset.ask){const t=prompt(b.dataset.ask);if(!t)return;p[field]=t;}
   if(b.dataset.from){p[field]=document.getElementById(b.dataset.from).value;}
+  if(b.dataset.kind){p.kind=document.getElementById(b.dataset.kind).value;}
   if(b.dataset.title){p.title=document.getElementById(b.dataset.title).value;}
   if(b.dataset.dest){p.into=document.getElementById(b.dataset.dest).value;}
   if(b.dataset.column){p.column=document.getElementById(b.dataset.column).value;}

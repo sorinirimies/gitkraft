@@ -39,13 +39,19 @@ pub struct Report {
     /// Has the user looked at it.
     #[serde(default)]
     pub seen: bool,
+    /// What kind of routine produced it.
+    #[serde(default)]
+    pub kind: super::config::Kind,
+    /// Items a task's answer says still need a person (its `FINDINGS: N` line).
+    #[serde(default)]
+    pub attention: usize,
 }
 
 impl Report {
     /// Does it need the user's attention?
     #[must_use]
     pub fn needs_you(&self) -> bool {
-        self.failed.is_some() || !self.findings.is_empty()
+        self.failed.is_some() || !self.findings.is_empty() || self.attention > 0
     }
 
     /// One line: `3 findings · 12 repos · pi`.
@@ -53,6 +59,18 @@ impl Report {
     pub fn line(&self) -> String {
         if let Some(e) = &self.failed {
             return format!("failed: {e}");
+        }
+        if self.kind == super::config::Kind::Task {
+            return format!(
+                "{} · {} repos · {}",
+                if self.attention == 0 {
+                    "done".to_string()
+                } else {
+                    format!("{} need you", self.attention)
+                },
+                self.repos,
+                self.harness
+            );
         }
         let n = self.findings.len();
         format!(
@@ -71,12 +89,19 @@ impl Report {
     #[must_use]
     pub fn markdown(&self) -> String {
         let mut s = format!(
-            "# {} — {}\n\n_{} · {} repos, {} workflows_\n\n",
+            "# {} — {}\n\n_{}_\n\n",
             self.job,
             self.started.format("%Y-%m-%d %H:%M UTC"),
-            self.line(),
-            self.repos,
-            self.workflows
+            if self.kind == super::config::Kind::Task {
+                self.line()
+            } else {
+                format!(
+                    "{} · {} repos, {} workflows",
+                    self.line(),
+                    self.repos,
+                    self.workflows
+                )
+            }
         );
         for f in &self.findings {
             s.push_str(&format!("- {} {}\n", f.headline(), f.url));
@@ -319,6 +344,8 @@ mod tests {
             summary: "sum".into(),
             failed: None,
             seen: false,
+            kind: Default::default(),
+            attention: 0,
         }
     }
 

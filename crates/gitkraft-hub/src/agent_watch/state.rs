@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::{AgentWatch, Job, Lease, Report, Store, due, local, next_run};
+use super::schedule::Schedule;
+use super::{AgentWatch, Job, Kind, Lease, Report, Store, due, local, next_run};
 use chrono::NaiveDateTime;
 use gitkraft_platforms::model::RepoInfo;
 
@@ -60,6 +61,8 @@ pub struct AgentsState {
     pub lease: Option<Lease>,
     /// Newest reports per job, newest first.
     pub history: BTreeMap<String, Vec<Report>>,
+    /// The background service, as last looked at.
+    pub service: Option<super::service::Status>,
 }
 
 impl Default for AgentsState {
@@ -81,6 +84,7 @@ impl Default for AgentsState {
             last_tick: None,
             lease: None,
             history: BTreeMap::new(),
+            service: None,
         }
     }
 }
@@ -133,6 +137,43 @@ impl AgentsState {
             None => BTreeMap::new(),
         };
         self.row = self.row.min(self.cfg.jobs.len().saturating_sub(1));
+        self.refresh_service();
+    }
+
+    /// Looks at the background service again.
+    pub fn refresh_service(&mut self) {
+        self.service = self
+            .store
+            .as_ref()
+            .map(|s| super::service::system_status(s.dir()));
+    }
+
+    /// The service in one line (`None` when nothing is stored).
+    #[must_use]
+    pub fn service_line(&self) -> Option<String> {
+        self.service
+            .as_ref()
+            .map(|s| s.describe(chrono::Utc::now()))
+    }
+
+    /// Is the background service on and ticking?
+    #[must_use]
+    pub fn service_on(&self) -> bool {
+        self.service.as_ref().is_some_and(|s| s.installed)
+    }
+
+    /// Switches the background service on or off.
+    ///
+    /// # Errors
+    /// See [`super::service::install`].
+    pub fn set_service(&mut self, on: bool) -> Result<String, String> {
+        let r = if on {
+            super::service::system_install()
+        } else {
+            super::service::system_uninstall()
+        };
+        self.refresh_service();
+        r
     }
 
     /// Reports nobody has opened yet that need attention.
@@ -367,6 +408,116 @@ impl AgentsState {
         )
     }
 
+    /// Applies `e` to the selected job, all or nothing.
+    ///
+    /// # Errors
+    /// No job, a schedule or harness that is not valid, or the file could not be saved.
+    pub fn edit(&mut self, e: &JobEdit) -> Result<String, String> {
+        if let Some(t) = &e.schedule {
+            Schedule::parse(t)?;
+        }
+        let harness = match &e.harness {
+            Some(h) => Some(super::HarnessKind::parse(h).ok_or_else(|| {
+                format!("unknown harness `{h}`: builtin, pi, copilot, vscode or zed")
+            })?),
+            None => None,
+        };
+        let text = |t: &Option<String>| t.as_ref().map(|x| x.trim().to_string());
+        let non_empty = |x: String| (!x.is_empty()).then_some(x);
+        self.change(
+            |j| {
+                if let Some(k) = e.kind {
+                    j.kind = k;
+                }
+                if let Some(t) = &e.schedule {
+                    let _ = j.set_schedule(t);
+                }
+                if let Some(h) = harness {
+                    j.harness = h;
+                }
+                if let Some(t) = text(&e.description) {
+                    j.description = non_empty(t);
+                }
+                if let Some(t) = text(&e.model) {
+                    j.model = non_empty(t);
+                }
+                if let Some(t) = text(&e.prompt) {
+                    j.prompt = non_empty(t);
+                }
+                if let Some(t) = text(&e.workdir) {
+                    j.workdir = non_empty(t);
+                }
+            },
+            |j| {
+                if j.incomplete() {
+                    format!(
+                        "{} saved: a task needs instructions before it can run",
+                        j.name
+                    )
+                } else {
+                    format!("{} saved", j.name)
+                }
+            },
+        )
+    }
+
+    /// Sets the schedule of the selected job to `text`, as typed.
+    ///
+    /// # Errors
+    /// No job, a schedule that does not parse, or the file could not be saved.
+    pub fn set_schedule(&mut self, text: &str) -> Result<String, String> {
+        Schedule::parse(text)?;
+        self.change(
+            |j| {
+                let _ = j.set_schedule(text);
+            },
+            |j| format!("runs {}", j.schedule),
+        )
+    }
+
+    /// Sets what the selected routine does.
+    ///
+    /// # Errors
+    /// No job, or the file could not be saved.
+    pub fn set_kind(&mut self, kind: Kind) -> Result<String, String> {
+        self.change(
+            |j| j.kind = kind,
+            |j| match j.kind {
+                Kind::Ci => "watches CI".to_string(),
+                Kind::Task => "runs your instructions".to_string(),
+            },
+        )
+    }
+
+    /// Sets the folder a task's agent starts in (empty: none).
+    ///
+    /// # Errors
+    /// No job, or the file could not be saved.
+    pub fn set_workdir(&mut self, text: &str) -> Result<String, String> {
+        let t = text.trim().to_string();
+        self.change(
+            |j| j.workdir = (!t.is_empty()).then(|| t.clone()),
+            |j| {
+                format!(
+                    "starts in {}",
+                    j.workdir.as_deref().unwrap_or("a temp folder")
+                )
+            },
+        )
+    }
+
+    /// Sets the line that says what the routine is for.
+    ///
+    /// # Errors
+    /// No job, or the file could not be saved.
+    pub fn set_description(&mut self, text: &str) -> Result<String, String> {
+        let t = text.trim().to_string();
+        self.change(
+            |j| j.description = (!t.is_empty()).then(|| t.clone()),
+            |_| "description saved".to_string(),
+        )
+    }
+
     /// Sets the model of the selected job (empty: the harness default).
     ///
     /// # Errors
@@ -444,14 +595,27 @@ impl AgentsState {
     /// # Errors
     /// The name is empty or taken, or the file could not be saved.
     pub fn add_job(&mut self, name: &str) -> Result<String, String> {
-        self.cfg.add(Job::new(name.trim(), "daily 08:00"))?;
+        self.add_routine(name, Kind::Ci)
+    }
+
+    /// Creates a routine of `kind` and selects it.
+    ///
+    /// # Errors
+    /// The name is empty or taken, or the file could not be saved.
+    pub fn add_routine(&mut self, name: &str, kind: Kind) -> Result<String, String> {
+        let mut job = Job::new(name.trim(), "daily 08:00");
+        job.kind = kind;
+        self.cfg.add(job)?;
         self.row = self.cfg.jobs.len() - 1;
         self.save()?;
         self.reload();
-        Ok(format!(
-            "added {}: pick its repositories, then press r to run it",
-            name.trim()
-        ))
+        Ok(match kind {
+            Kind::Ci => format!("added {}: pick its repositories, then run it", name.trim()),
+            Kind::Task => format!(
+                "added {}: write its instructions, pick its repositories, then run it",
+                name.trim()
+            ),
+        })
     }
 
     /// Deletes the selected job (its reports stay on disk).
@@ -558,6 +722,27 @@ pub enum Flag {
     System,
 }
 
+/// Several settings of the selected routine at once, as an editor form sends them; what is
+/// `None` stays as it is, and nothing changes unless all of it is valid.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct JobEdit {
+    /// What it does.
+    pub kind: Option<Kind>,
+    /// A line about what it is for (empty clears it).
+    pub description: Option<String>,
+    /// When it runs, as typed.
+    pub schedule: Option<String>,
+    /// `builtin`, `pi`, `copilot`, `vscode` or `zed`.
+    pub harness: Option<String>,
+    /// The model (empty: the harness default).
+    pub model: Option<String>,
+    /// The instructions, line breaks kept (empty: the built-in ones).
+    pub prompt: Option<String>,
+    /// The folder a task starts in (empty: none).
+    pub workdir: Option<String>,
+}
+
 /// Everything a click or a form post can ask of the Agents view, so the GUI and the web page
 /// share one dispatcher (the TUI maps its keys onto the same methods).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -597,6 +782,18 @@ pub enum AgentAction {
     AllAgain,
     /// Switch the in-app scheduler.
     ToggleAuto,
+    /// Change several settings of the selected routine at once.
+    Edit(JobEdit),
+    /// Set the schedule from text: `daily 08:00`, `mon-fri 07:30`, `every 6h`.
+    SetSchedule(String),
+    /// Set what the routine does.
+    SetKind(Kind),
+    /// Set the folder a task's agent starts in (empty: none).
+    SetWorkdir(String),
+    /// Set the line that says what the routine is for.
+    SetDescription(String),
+    /// Switch the background service (routines run with GitKraft closed) on or off.
+    Service(bool),
 }
 
 impl AgentsState {
@@ -635,6 +832,12 @@ impl AgentsState {
             AgentAction::DeleteJob => self.delete_job(),
             AgentAction::OnlyChecked => self.only_checked(),
             AgentAction::AllAgain => self.all_again(),
+            AgentAction::Edit(e) => self.edit(e),
+            AgentAction::SetSchedule(t) => self.set_schedule(t),
+            AgentAction::SetKind(k) => self.set_kind(*k),
+            AgentAction::SetWorkdir(t) => self.set_workdir(t),
+            AgentAction::SetDescription(t) => self.set_description(t),
+            AgentAction::Service(on) => self.set_service(*on),
             AgentAction::ToggleAuto => {
                 self.auto = !self.auto;
                 Ok(format!(
@@ -820,5 +1023,45 @@ mod tests {
         assert!(a.apply(&AgentAction::ToggleAuto).is_ok() && !a.auto);
         a.apply(&AgentAction::DeleteJob).expect("del");
         assert!(a.job().is_none());
+    }
+
+    #[test]
+    fn an_edit_is_all_or_nothing_and_a_task_says_it_needs_instructions() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let mut s = state(&tmp);
+        s.add_routine("digest", Kind::Task).expect("add");
+        let msg = s
+            .edit(&JobEdit {
+                schedule: Some("weekdays 08:15".into()),
+                harness: Some("pi".into()),
+                ..JobEdit::default()
+            })
+            .expect("edit");
+        assert!(msg.contains("needs instructions"), "{msg}");
+        let bad = s.edit(&JobEdit {
+            schedule: Some("every 6h".into()),
+            harness: Some("emacs".into()),
+            ..JobEdit::default()
+        });
+        assert!(bad.is_err());
+        assert_eq!(
+            s.job().expect("job").schedule,
+            "weekdays 08:15",
+            "nothing changed"
+        );
+        s.apply(&AgentAction::Edit(JobEdit {
+            prompt: Some("  Summarise\nyesterday ".into()),
+            workdir: Some("/tmp".into()),
+            ..JobEdit::default()
+        }))
+        .expect("apply");
+        let mut t = AgentsState::in_dirs(tmp.path().join("cfg"), tmp.path().join("reports"));
+        t.reload();
+        let j = t.job().expect("job");
+        assert_eq!(j.kind, Kind::Task);
+        assert_eq!(j.prompt.as_deref(), Some("Summarise\nyesterday"));
+        assert_eq!(j.workdir.as_deref(), Some("/tmp"));
+        assert!(!j.incomplete());
+        assert!(s.set_schedule("whenever").is_err());
     }
 }

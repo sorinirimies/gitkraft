@@ -399,6 +399,9 @@ pub enum ActionRequest {
     AgentAdd {
         /// Its name.
         name: String,
+        /// `ci` or `task` (default `ci`).
+        #[serde(default)]
+        kind: Option<String>,
     },
     /// Set the model of the selected agent job.
     AgentModel {
@@ -1074,8 +1077,14 @@ async fn perform_inner(session: &Session, req: ActionRequest) -> Result<String, 
         ActionRequest::Agent { op } => {
             return session.with_agents(|a| a.apply(&op));
         }
-        ActionRequest::AgentAdd { name } => {
-            return session.with_agents(|a| a.add_job(&name));
+        ActionRequest::AgentAdd { name, kind } => {
+            let kind = match kind.as_deref().filter(|k| !k.is_empty()) {
+                None => gitkraft_hub::agent_watch::Kind::Ci,
+                Some(k) => {
+                    gitkraft_hub::agent_watch::Kind::parse(k).ok_or("kind is `ci` or `task`")?
+                }
+            };
+            return session.with_agents(|a| a.add_routine(&name, kind));
         }
         ActionRequest::AgentModel { model } => {
             return session.with_agents(|a| a.set_model(&model));

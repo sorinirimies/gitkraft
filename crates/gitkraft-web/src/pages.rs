@@ -298,7 +298,7 @@ pub(crate) fn nav(session: &Session, active: &str) -> Vec<NavItem> {
         ("inbox", "/inbox", "Inbox"),
         ("community", "/community", "Discussions & wiki"),
         ("keys", "/keys", "SSH keys"),
-        ("agents", "/agents", "Agents"),
+        ("agents", "/agents", "Routines"),
         ("notify", "/notify", "🔔 Notifications"),
     ] {
         // The dashboard's own Inbox section already shows the same list.
@@ -1655,8 +1655,11 @@ struct AgentRow {
     selected: bool,
     name: String,
     mark: &'static str,
+    mark_class: &'static str,
+    kind: &'static str,
     schedule: String,
     detail: String,
+    bad: bool,
 }
 
 struct RepoRow {
@@ -1666,9 +1669,30 @@ struct RepoRow {
     tags: String,
 }
 
+/// The routine being edited, as the form shows it.
+struct Editing {
+    name: String,
+    kind: &'static str,
+    is_task: bool,
+    enabled: bool,
+    description: String,
+    schedule: String,
+    harness: &'static str,
+    model: String,
+    prompt: String,
+    workdir: String,
+    toggle: String,
+    run: String,
+    hint: &'static str,
+    projects: Vec<(String, String)>,
+    flags: Vec<(String, bool, String)>,
+    globs: String,
+    next: String,
+}
+
 #[page("/agents")]
 async fn agents_page(cx: &Cx) -> Result<impl View> {
-    use gitkraft_hub::agent_watch::{AgentAction as A, AgentsState, Flag};
+    use gitkraft_hub::agent_watch::{AgentAction as A, AgentsState, Flag, Kind, config::SCHEDULES};
     let session: &Session = app_context(cx);
     session.with_agents(|a| a.reload());
     session.agent_repos(false).await;
@@ -1687,25 +1711,40 @@ async fn agents_page(cx: &Cx) -> Result<impl View> {
                     .parsed_schedule()
                     .ok()
                     .and_then(|s| s.next(now, report.map(AgentsState::started)));
+                let bad = report.is_some_and(|r| r.needs_you());
+                let running = a.running.as_deref() == Some(j.name.as_str());
                 AgentRow {
                     select: act(A::SelectJob(i)),
                     selected: i == a.row,
                     name: j.name.clone(),
-                    mark: if a.running.as_deref() == Some(j.name.as_str()) {
+                    mark: if running {
                         "◌"
                     } else if !j.enabled {
                         "○"
-                    } else if report.is_some_and(|r| r.needs_you()) {
-                        "✘"
                     } else {
                         "●"
                     },
+                    mark_class: if running {
+                        "acc"
+                    } else if !j.enabled {
+                        "mu"
+                    } else if bad {
+                        "err"
+                    } else {
+                        "ok"
+                    },
+                    kind: j.kind.name(),
                     schedule: j.schedule.clone(),
                     detail: format!(
-                        "next {} · {}",
-                        if j.enabled { AgentsState::when(next) } else { "paused".into() },
+                        "{} · {}",
+                        if j.enabled {
+                            format!("next {}", AgentsState::when(next))
+                        } else {
+                            "paused".into()
+                        },
                         report.map_or("never ran".to_string(), |r| r.line())
                     ),
+                    bad,
                 }
             })
             .collect();
@@ -1730,38 +1769,36 @@ async fn agents_page(cx: &Cx) -> Result<impl View> {
                 .join(" · "),
             })
             .collect();
-        let job = a.job().map(|j| {
-            let flags: Vec<(String, bool, String)> = vec![
-                ("on".into(), j.enabled, act(A::ToggleEnabled)),
+        let editing = a.job().map(|j| Editing {
+            name: j.name.clone(),
+            kind: j.kind.name(),
+            is_task: j.kind == Kind::Task,
+            enabled: j.enabled,
+            description: j.description.clone().unwrap_or_default(),
+            schedule: j.schedule.clone(),
+            harness: j.harness.name(),
+            model: j.model.clone().unwrap_or_default(),
+            prompt: j.prompt.clone().unwrap_or_default(),
+            workdir: j.workdir.clone().unwrap_or_default(),
+            toggle: act(A::ToggleEnabled),
+            run: act_json(serde_json::json!({"action": "agent_run", "job": j.name})),
+            hint: if !j.harness.headless() {
+                "This harness opens an editor with the prompt: no answer comes back here."
+            } else {
+                "Hosts must allow it first: gitkraft-tui ai-allow HOST watch. It only reads: nothing is pushed, merged or edited."
+            },
+            projects: vec![
+                (format!("Visibility: {}", j.projects.visibility.name()), act(A::NextVisibility)),
+                (format!("Forge: {}", j.projects.describe()), act(A::NextHost)),
+            ],
+            flags: vec![
                 ("inbox".into(), j.notify.inbox, act(A::Flip(Flag::Inbox))),
                 ("system notification".into(), j.notify.system, act(A::Flip(Flag::System))),
                 ("forks".into(), j.projects.forks, act(A::Flip(Flag::Forks))),
                 ("archived".into(), j.projects.archived, act(A::Flip(Flag::Archived))),
-            ];
-            (
-                j.name.clone(),
-                [
-                    (format!("Schedule: {}", j.schedule), act(A::NextSchedule)),
-                    (format!("Harness: {}", j.harness.name()), act(A::NextHarness)),
-                    (format!("Visibility: {}", j.projects.visibility.name()), act(A::NextVisibility)),
-                    (format!("Host: {}", j.projects.describe()), act(A::NextHost)),
-                ],
-                flags,
-                j.model.clone().unwrap_or_default(),
-                (
-                    j.prompt
-                        .as_deref()
-                        .map(gitkraft_hub::review_ai::to_one_line)
-                        .unwrap_or_default(),
-                    a.globs_text(),
-                ),
-                act_json(serde_json::json!({"action": "agent_run", "job": j.name})),
-                if j.harness.headless() {
-                    "Findings go to the harness only on hosts that allowed it: gitkraft-tui ai-allow HOST watch"
-                } else {
-                    "This harness opens an editor with the prompt: no answer comes back here"
-                },
-            )
+            ],
+            globs: a.globs_text(),
+            next: AgentsState::when(a.next(now)),
         });
         let picks: Vec<(String, String, bool)> = a
             .job()
@@ -1797,13 +1834,25 @@ async fn agents_page(cx: &Cx) -> Result<impl View> {
         let history: Vec<usize> = a
             .job()
             .and_then(|j| a.history.get(&j.name))
-            .map(|h| h.iter().rev().map(|r| r.findings.len()).collect())
+            .map(|h| {
+                h.iter()
+                    .rev()
+                    .map(|r| r.findings.len().max(r.attention))
+                    .collect()
+            })
             .unwrap_or_default();
+        let svc_on = a.service_on();
+        let svc_line = a.service_line().unwrap_or_default();
+        let svc_class = match (&a.service, svc_on) {
+            (Some(st), true) if st.alive(chrono::Utc::now()) => "ok",
+            (_, true) => "warn",
+            _ => "mu",
+        };
         (
             jobs,
             repos,
             format!("{watched} of {total} watched"),
-            job,
+            editing,
             report,
             history,
             picks,
@@ -1811,114 +1860,175 @@ async fn agents_page(cx: &Cx) -> Result<impl View> {
             a.load_error.clone(),
             a.running.is_some(),
             a.auto,
+            (svc_on, svc_line, svc_class),
         )
     });
-    let (jobs, repos, count, job, report, history, picks, errors, load_error, running, auto) = page;
+    let (
+        jobs,
+        repos,
+        count,
+        editing,
+        report,
+        history,
+        picks,
+        errors,
+        load_error,
+        running,
+        auto,
+        svc,
+    ) = page;
+    let (svc_on, svc_line, svc_class) = svc;
     let run_flag = if running { "yes" } else { "" };
     let add = act_json(serde_json::json!({"action": "agent_add"}));
-    let prompt_act = act_json(serde_json::json!({"action": "agent_prompt"}));
     let globs_act = act_json(serde_json::json!({"action": "agent_globs"}));
-    let model_act = act_json(serde_json::json!({"action": "agent_model"}));
     let delete = act_json(serde_json::json!({"action": "agent", "op": "delete_job"}));
     let reload = act_json(serde_json::json!({"action": "agent_reload"}));
     let auto_act = act_json(serde_json::json!({"action": "agent", "op": "toggle_auto"}));
+    let svc_act = act_json(serde_json::json!({"action": "agent", "op": {"service": !svc_on}}));
     let only = act_json(serde_json::json!({"action": "agent", "op": "only_checked"}));
     let all = act_json(serde_json::json!({"action": "agent", "op": "all_again"}));
+    let save = act_json(serde_json::json!({}));
     let max = history.iter().copied().max().unwrap_or(0).max(1);
     let bars: Vec<(usize, usize)> = history.iter().map(|n| (*n, 4 + n * 40 / max)).collect();
-    let has_job = job.is_some();
+    let presets: Vec<&str> = SCHEDULES.to_vec();
     Ok(view! {
-        shell(title: "Agents · GitKraft".to_string(), nav: nav(session, "agents"), vars: session.css_vars(), token: session.token().to_string(),
-            <h1>"Agents"</h1>
-            <div class="meta" data-running=(run_flag)>
-                "Scheduled CI checks over the projects you pick, on any forge. "
-                (if auto { "The scheduler runs while this server is up." } else { "The scheduler is paused." })
-                if running { " A job is running…" }
+        shell(title: "Routines · GitKraft".to_string(), nav: nav(session, "agents"), vars: session.css_vars(), token: session.token().to_string(),
+            <div class="head" data-running=(run_flag)>
+                <h1>"Routines"</h1>
+                <span class="meta">"AI routines on a schedule, over the projects you pick. They only read: nothing is pushed, merged or edited."</span>
+                <span class="grow"></span>
+                <button data-act=(reload) onclick="actBtn(this)">"Reload"</button>
             </div>
             if let Some(e) = load_error { <div class="err">(e)</div> }
-            <p>
-                <button data-act=(auto_act) onclick="actBtn(this)">(if auto { "Pause scheduler" } else { "Resume scheduler" })</button>
-                <button data-act=(reload) onclick="actBtn(this)">"Reload"</button>
-            </p>
-            <h2>"Jobs"</h2>
-            if jobs.is_empty() { <div class="meta">"No jobs yet. Name one below."</div> }
-            <table>
-                for r in jobs {
-                    <tr class=(if r.selected { "sel" } else { "" })>
-                        <td class="mark">(r.mark)</td>
-                        <td><button data-act=(r.select) onclick="actBtn(this)">(r.name)</button></td>
-                        <td>(r.schedule)</td>
-                        <td class="meta">(r.detail)</td>
-                    </tr>
-                }
-            </table>
-            <p>
-                <input id="agent-name" placeholder="new job name">
-                <button data-act=(add) data-from="agent-name" data-field="name" onclick="actBtn(this)">"Add job"</button>
-            </p>
-            if has_job {
-                if let Some((name, picks, flags, model, (prompt, globs), run, hint)) = job {
-                    <h2>(name)</h2>
-                    <p>
-                        for (label, act) in picks {
-                            <button data-act=(act) onclick="actBtn(this)">(label)</button>
-                        }
-                        <button data-act=(run) onclick="actBtn(this)">"Run now"</button>
-                        <button data-act=(delete) onclick="if(confirm('Delete this job? Its reports stay on disk.'))actBtn(this)">"Delete job"</button>
-                    </p>
-                    <p>
-                        <input id="agent-model" value=(model) placeholder="model (empty: the harness default)">
-                        <button data-act=(model_act) data-from="agent-model" data-field="model" onclick="actBtn(this)">"Save model"</button>
-                    </p>
-                    <p>
-                        <input id="agent-prompt" value=(prompt) placeholder="instructions (empty: built-in; ⏎ = line break)" size="60">
-                        <button data-act=(prompt_act) data-from="agent-prompt" data-field="prompt" onclick="actBtn(this)">"Save instructions"</button>
-                    </p>
-                    <p>
-                        <input id="agent-globs" value=(globs) placeholder="globs: github.com/me/** !*/*/old" size="60">
-                        <button data-act=(globs_act) data-from="agent-globs" data-field="globs" onclick="actBtn(this)">"Save globs"</button>
-                    </p>
-                    <p>
-                        for (label, on, act) in flags {
-                            <button data-act=(act) onclick="actBtn(this)">(if on { "☑ " } else { "☐ " })(label)</button>
-                        }
-                    </p>
-                    <div class="meta small">(hint)</div>
-                }
-                if !bars.is_empty() {
-                    <h2>"Findings per run"</h2>
-                    <div class="bars">
-                        for (n, h) in bars {
-                            <span class="bar" title=(format!("{n} findings")) style=(format!("display:inline-block;width:10px;margin-right:2px;background:var(--red);height:{h}px"))></span>
-                        }
-                    </div>
-                }
-            }
-            <h2>"Repositories"</h2>
-            <div class="meta">(count)</div>
-            <p>
-                <button data-act=(only) onclick="actBtn(this)">"Only checked"</button>
-                <button data-act=(all) onclick="actBtn(this)">"All again"</button>
-            </p>
-            for e in errors { <div class="err">(e)</div> }
-            <table>
-                for r in repos {
-                    <tr>
-                        <td><button data-act=(r.toggle) onclick="actBtn(this)">(if r.on { "☑ " } else { "☐ " })(r.key)</button></td>
-                        <td class="meta">(r.tags)</td>
-                    </tr>
-                }
-            </table>
-            if let Some((title, md, bad)) = report {
-                <h2>"Report"</h2>
-                <p>
-                    for (label, act, bad) in picks {
-                        <button data-act=(act) onclick="actBtn(this)" class=(if bad { "err" } else { "" })>(label)</button>
+            <div class="panel svc">
+                <span class=(svc_class)>"●"</span>" "<b>"Run when GitKraft is closed"</b>
+                <div class="meta">(svc_line)</div>
+                <div class="bar">
+                    <button class=(if svc_on { "" } else { "primary" }) data-act=(svc_act) onclick="actBtn(this)">(if svc_on { "Turn off" } else { "Turn on" })</button>
+                    <button data-act=(auto_act) onclick="actBtn(this)" title="While this page's server is up it starts due routines itself">(if auto { "Pause while open" } else { "Resume while open" })</button>
+                    if running { <span class="meta">"A routine is running…"</span> }
+                </div>
+            </div>
+            <div class="rt">
+                <div class="rtlist">
+                    if jobs.is_empty() { <div class="panel meta">"No routines yet. Create the first one below."</div> }
+                    for r in jobs {
+                        <button class=(if r.selected { "rcard sel" } else { "rcard" }) data-act=(r.select) onclick="actBtn(this)">
+                            <span class=(r.mark_class)>(r.mark)</span>" "<b>(r.name)</b>
+                            <span class="chip">(r.kind)</span>
+                            <div class="meta small">(r.schedule)" · "<span class=(if r.bad { "err" } else { "" })>(r.detail)</span></div>
+                        </button>
                     }
-                </p>
-                <div class=(if bad { "err" } else { "meta" })>(title)</div>
-                <pre>(md)</pre>
-            }
+                    <div class="panel newrt">
+                        <b>"New routine"</b>
+                        <div class="bar">
+                            <input id="agent-name" placeholder="name, e.g. morning-digest">
+                            <select id="agent-kind">
+                                <option value="task">"Task: runs your instructions"</option>
+                                <option value="ci">"CI watch: explains what is red"</option>
+                            </select>
+                            <button class="primary" data-act=(add) data-from="agent-name" data-field="name" data-kind="agent-kind" onclick="actBtn(this)">"Create"</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="rtedit">
+                    if let Some(e) = editing {
+                        <div class="panel">
+                            <div class="head">
+                                <h2>(e.name.clone())</h2>
+                                <span class="meta">(if e.enabled { format!("next {}", e.next) } else { "paused".to_string() })</span>
+                                <span class="grow"></span>
+                                <button data-act=(e.toggle) onclick="actBtn(this)">(if e.enabled { "Pause" } else { "Enable" })</button>
+                                <button class="primary" data-act=(e.run) onclick="actBtn(this)">"Run now"</button>
+                                <button class="danger" data-act=(delete) onclick="if(confirm('Delete this routine? Its reports stay on disk.'))actBtn(this)">"Delete"</button>
+                            </div>
+                            <div class="form">
+                                <label>"What it is for"<input type="text" id="rt-desc" value=(e.description) placeholder="optional, shown in lists"></label>
+                                <div class="row2">
+                                    <label>"Kind"
+                                        <select id="rt-kind" data-v=(e.kind)>
+                                            <option value="task">"Task: runs your instructions"</option>
+                                            <option value="ci">"CI watch: explains what is red"</option>
+                                        </select>
+                                    </label>
+                                    <label>"Who runs it"
+                                        <select id="rt-harness" data-v=(e.harness)>
+                                            <option value="builtin">"GitKraft's own model"</option>
+                                            <option value="pi">"pi"</option>
+                                            <option value="copilot">"Copilot CLI"</option>
+                                            <option value="vscode">"VS Code chat"</option>
+                                            <option value="zed">"Zed"</option>
+                                        </select>
+                                    </label>
+                                </div>
+                                <div class="row2">
+                                    <label>"When"<input type="text" id="rt-schedule" value=(e.schedule) list="rt-presets" placeholder="daily 08:00 · weekdays 07:30 · sat,sun 10:00 · every 6h"></label>
+                                    <label>"Model"<input type="text" id="rt-model" value=(e.model) placeholder="empty: the harness default"></label>
+                                </div>
+                                <datalist id="rt-presets">for p in presets.clone() { <option value=(p)></option> }</datalist>
+                                <div class="bar">
+                                    <span class="meta small">"Pick a time:"</span>
+                                    for p in presets { <button type="button" class="chip" data-v=(p) onclick="document.getElementById('rt-schedule').value=this.dataset.v">(p)</button> }
+                                </div>
+                                <label>(if e.is_task { "Instructions: what the agent should do" } else { "Instructions (empty: the built-in CI instructions)" })
+                                    <textarea id="rt-prompt" placeholder="e.g. Summarise what merged yesterday and list pull requests waiting on me.">(e.prompt)</textarea>
+                                </label>
+                                <label>"Starts in folder (tasks; empty: a temp folder)"<input type="text" id="rt-workdir" value=(e.workdir) placeholder="/path/to/checkout"></label>
+                                <div class="bar"><button class="primary" data-act=(save) onclick="rtSave(this)">"Save"</button><span class="meta small">(e.hint)</span></div>
+                            </div>
+                        </div>
+                        <div class="panel">
+                            <b>"Projects"</b>
+                            <div class="bar">
+                                for (label, act) in e.projects { <button data-act=(act) onclick="actBtn(this)">(label)</button> }
+                                for (label, on, act) in e.flags { <button data-act=(act) onclick="actBtn(this)">(if on { "☑ " } else { "☐ " })(label)</button> }
+                            </div>
+                            <div class="bar">
+                                <input id="agent-globs" value=(e.globs) placeholder="globs: github.com/me/** !*/*/old" size="48">
+                                <button data-act=(globs_act) data-from="agent-globs" data-field="globs" onclick="actBtn(this)">"Save globs"</button>
+                            </div>
+                            <details>
+                                <summary>"Repositories: "(count)</summary>
+                                <div class="bar">
+                                    <button data-act=(only) onclick="actBtn(this)">"Only checked"</button>
+                                    <button data-act=(all) onclick="actBtn(this)">"All again"</button>
+                                </div>
+                                for e in errors { <div class="err">(e)</div> }
+                                <table>
+                                    for r in repos {
+                                        <tr>
+                                            <td><button data-act=(r.toggle) onclick="actBtn(this)">(if r.on { "☑ " } else { "☐ " })(r.key)</button></td>
+                                            <td class="meta">(r.tags)</td>
+                                        </tr>
+                                    }
+                                </table>
+                            </details>
+                        </div>
+                    }
+                    if !bars.is_empty() {
+                        <div class="panel">
+                            <b>"Needs you, per run"</b>
+                            <div class="bars">
+                                for (n, h) in bars {
+                                    <span class="bar" title=(format!("{n} items")) style=(format!("display:inline-block;width:10px;margin-right:2px;background:var(--err);height:{h}px"))></span>
+                                }
+                            </div>
+                        </div>
+                    }
+                    if let Some((title, md, bad)) = report {
+                        <div class="panel">
+                            <b>"Latest report"</b>
+                            <div class="bar">
+                                for (label, act, bad) in picks {
+                                    <button data-act=(act) onclick="actBtn(this)" class=(if bad { "err" } else { "" })>(label)</button>
+                                }
+                            </div>
+                            <div class=(if bad { "err" } else { "meta" })>(title)</div>
+                            <div class="md">(Unescaped::new_unchecked(crate::markdown::to_html(&md)))</div>
+                        </div>
+                    }
+                </div>
+            </div>
         )
     })
 }

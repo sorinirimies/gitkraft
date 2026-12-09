@@ -1,5 +1,5 @@
-//! `gitkraft-tui agents …`: scheduled agents that check the CI of the projects you pick, on any
-//! forge, and tell you when something is red. Config is `agent-watch.toml`, reports live under the
+//! `gitkraft-tui agents …`: routines, scheduled agents that watch the CI of the projects you pick
+//! (`--kind ci`) or run your own instructions over them (`--kind task`), on any forge. Config is `agent-watch.toml`, reports live under the
 //! data directory, findings go to GitKraft's inbox and the system notification centre.
 //!
 //! ```text
@@ -10,7 +10,7 @@
 //! agents run NAME [--dry-run]        run now; --dry-run only scans and prints
 //! agents run-due                     run what is owed now (what the service calls every minute)
 //! agents report NAME [--json]        the latest report
-//! agents install | uninstall         the per-minute service (launchd, systemd)
+//! agents service [status|install|uninstall]   the background service: routines run with GitKraft closed
 //! ```
 
 use std::path::PathBuf;
@@ -22,7 +22,7 @@ use clap::{Args, Parser, Subcommand};
 use gitkraft_hub::agent_watch::Deps;
 use gitkraft_hub::agent_watch::harness::{Exec, SystemExec};
 use gitkraft_hub::agent_watch::{
-    AgentWatch, HarnessKind, Job, Store, Visibility, local, scan::universe,
+    AgentWatch, HarnessKind, Job, Kind, Store, Visibility, local, scan::universe,
 };
 use gitkraft_hub::review_ai::Policy;
 use gitkraft_hub::{Hub, ai::Remote};
@@ -48,13 +48,22 @@ pub struct JobArgs {
     /// When: `daily 08:00`, `mon-fri 07:30`, `weekly`, `every 6h`.
     #[arg(long)]
     pub schedule: Option<String>,
-    /// Who looks at red CI: builtin, pi, copilot, vscode or zed.
+    /// What it does: `ci` (explain what is red) or `task` (run your instructions, see --prompt).
+    #[arg(long)]
+    pub kind: Option<String>,
+    /// A line about what the routine is for.
+    #[arg(long)]
+    pub description: Option<String>,
+    /// The folder a task's agent starts in.
+    #[arg(long)]
+    pub workdir: Option<String>,
+    /// Who looks at it: builtin, pi, copilot, vscode or zed.
     #[arg(long)]
     pub harness: Option<String>,
     /// The model for the harness (`provider/id` for pi).
     #[arg(long)]
     pub model: Option<String>,
-    /// Replace the built-in instructions.
+    /// The instructions: replace the built-in ones of a CI watch, the whole job of a task.
     #[arg(long)]
     pub prompt: Option<String>,
     /// all, public or private.
@@ -161,34 +170,18 @@ pub enum AgentsCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Write and load the per-minute service.
+    /// The background service that runs routines while GitKraft is closed.
+    Service {
+        /// `status` (default), `install` or `uninstall`.
+        #[arg(default_value = "status")]
+        action: String,
+    },
+    /// Same as `service install`.
+    #[command(hide = true)]
     Install,
-    /// Remove the service.
+    /// Same as `service uninstall`.
+    #[command(hide = true)]
     Uninstall,
-}
-
-/// The service files for `os`: relative path under the home directory and content.
-#[must_use]
-pub fn service_files(os: &str, exe: &str) -> Vec<(String, String)> {
-    match os {
-        "macos" => vec![(
-            "Library/LaunchAgents/io.github.sorinirimies.gitkraft.agents.plist".into(),
-            format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>io.github.sorinirimies.gitkraft.agents</string>\n  <key>ProgramArguments</key>\n  <array><string>{exe}</string><string>agents</string><string>run-due</string></array>\n  <key>StartInterval</key><integer>60</integer>\n  <key>RunAtLoad</key><true/>\n</dict>\n</plist>\n"
-            ),
-        )],
-        "linux" => vec![
-            (
-                ".config/systemd/user/gitkraft-agents.service".into(),
-                format!("[Unit]\nDescription=GitKraft agent-watch tick\n\n[Service]\nType=oneshot\nExecStart={exe} agents run-due\n"),
-            ),
-            (
-                ".config/systemd/user/gitkraft-agents.timer".into(),
-                "[Unit]\nDescription=GitKraft agent-watch every minute\n\n[Timer]\nOnBootSec=1min\nOnUnitActiveSec=1min\n\n[Install]\nWantedBy=timers.target\n".into(),
-            ),
-        ],
-        _ => Vec::new(),
-    }
 }
 
 /// Applies the named settings to `job`.
@@ -197,7 +190,16 @@ pub fn service_files(os: &str, exe: &str) -> Vec<(String, String)> {
 /// An unknown harness or visibility word.
 pub fn apply(a: &JobArgs, job: &mut Job) -> Result<()> {
     if let Some(s) = &a.schedule {
-        job.schedule = s.clone();
+        job.set_schedule(s).map_err(|e| anyhow!(e))?;
+    }
+    if let Some(k) = &a.kind {
+        job.kind = Kind::parse(k).ok_or_else(|| anyhow!("kind is `ci` or `task`"))?;
+    }
+    if a.description.is_some() {
+        job.description = a.description.clone().filter(|m| !m.is_empty());
+    }
+    if a.workdir.is_some() {
+        job.workdir = a.workdir.clone().filter(|m| !m.is_empty());
     }
     if let Some(h) = &a.harness {
         job.harness = HarnessKind::parse(h)
@@ -287,18 +289,20 @@ pub fn render_list(cfg: &AgentWatch, store: &Store, now: chrono::NaiveDateTime) 
             .and_then(|s| s.next(now, last.as_ref().map(|r| local(r.started))))
             .map_or("-".to_string(), |t| t.format("%a %H:%M").to_string());
         out.push_str(&format!(
-            "{} {:<14} {:<16} {:<8} next {:<10} {}\n   {}\n",
+            "{} {:<14} {:<16} {:<12} next {:<10} {}\n   {}\n",
             if j.enabled { "●" } else { "○" },
             j.name,
             j.schedule,
-            j.harness.name(),
+            format!("{}/{}", j.kind.name(), j.harness.name()),
             next,
             last.as_ref().map_or("never ran".to_string(), |r| format!(
                 "{} {}",
                 if r.seen || !r.needs_you() { "" } else { "● " },
                 r.line()
             )),
-            j.projects.describe()
+            j.description
+                .clone()
+                .unwrap_or_else(|| j.projects.describe())
         ));
     }
     out
@@ -378,7 +382,7 @@ pub async fn run(cli: AgentsCli) -> Result<String> {
             cfg.add(job).map_err(|e| anyhow!(e))?;
             cfg.save(&dir).map_err(|e| anyhow!(e))?;
             Ok(format!(
-                "added {name}; `gitkraft-tui agents repos {name}` shows what it watches, `agents install` starts the service\n"
+                "added {name}; `gitkraft-tui agents repos {name}` shows what it watches, `agents service install` runs it with GitKraft closed\n"
             ))
         }
         AgentsCmd::Edit { name, args } => {
@@ -434,6 +438,15 @@ pub async fn run(cli: AgentsCli) -> Result<String> {
                 .clone();
             let hub = hub().await?;
             let (all, errors) = universe(&hub).await;
+            if dry_run && job.kind == Kind::Task {
+                let picked = job.projects.pick(&all);
+                return Ok(format!(
+                    "{}\n---\n{} of {} repositories in scope\n",
+                    gitkraft_hub::agent_watch::run::task_prompt(&job, &picked),
+                    picked.len(),
+                    all.len()
+                ));
+            }
             if dry_run {
                 let picked = job.projects.pick(&all);
                 let s = gitkraft_hub::agent_watch::scan::scan(&hub, &picked).await;
@@ -466,6 +479,7 @@ pub async fn run(cli: AgentsCli) -> Result<String> {
         }
         AgentsCmd::RunDue => {
             let s = store()?;
+            gitkraft_hub::agent_watch::service::record_tick(s.dir(), chrono::Utc::now());
             let due: Vec<Job> = gitkraft_hub::agent_watch::due(&cfg, &s, now)
                 .into_iter()
                 .cloned()
@@ -506,8 +520,9 @@ pub async fn run(cli: AgentsCli) -> Result<String> {
             }
             Ok(r.markdown())
         }
-        AgentsCmd::Install => install(),
-        AgentsCmd::Uninstall => uninstall(),
+        AgentsCmd::Service { action } => service(&action),
+        AgentsCmd::Install => service("install"),
+        AgentsCmd::Uninstall => service("uninstall"),
     }
 }
 
@@ -523,49 +538,29 @@ fn switch(cfg: &mut AgentWatch, dir: &std::path::Path, name: &str, on: bool) -> 
     ))
 }
 
-fn install() -> Result<String> {
-    let exe = std::env::current_exe()?.to_string_lossy().to_string();
-    let os = std::env::consts::OS;
-    let files = service_files(os, &exe);
-    if files.is_empty() {
-        return Ok(format!(
-            "run `{exe} agents run-due` every minute (Windows: schtasks /Create /SC MINUTE /TN GitKraftAgents /TR \"{exe} agents run-due\")\n"
-        ));
-    }
-    let home = dirs::home_dir().ok_or_else(|| anyhow!("no home directory"))?;
-    let mut out = String::new();
-    for (rel, body) in &files {
-        let p = home.join(rel);
-        files::write_atomic(&p, body)?;
-        out.push_str(&format!("wrote {}\n", p.display()));
-    }
-    out.push_str(&if os == "macos" {
-        format!(
-            "load it with: launchctl load {}\n",
-            home.join(&files[0].0).display()
-        )
-    } else {
-        "enable it with: systemctl --user enable --now gitkraft-agents.timer\n".to_string()
-    });
-    Ok(out)
-}
-
-fn uninstall() -> Result<String> {
-    let exe = std::env::current_exe()?.to_string_lossy().to_string();
-    let home = dirs::home_dir().ok_or_else(|| anyhow!("no home directory"))?;
-    let mut out = String::new();
-    for (rel, _) in service_files(std::env::consts::OS, &exe) {
-        let p = home.join(rel);
-        if p.exists() {
-            std::fs::remove_file(&p)?;
-            out.push_str(&format!("removed {}\n", p.display()));
+fn service(action: &str) -> Result<String> {
+    use gitkraft_hub::agent_watch::service;
+    let reports = Store::default_dir().ok_or_else(|| anyhow!("no data directory"))?;
+    match action {
+        "status" => {
+            let st = service::system_status(&reports);
+            let mut out = format!("{}\n", st.describe(chrono::Utc::now()));
+            if let Some(r) = &st.runner {
+                out.push_str(&format!("runs: {} agents run-due\n", r.display()));
+            }
+            if !st.installed {
+                out.push_str("turn it on with: gitkraft-tui agents service install\n");
+            }
+            Ok(out)
         }
+        "install" | "on" => service::system_install()
+            .map(|m| m + "\n")
+            .map_err(|e| anyhow!(e)),
+        "uninstall" | "off" => service::system_uninstall()
+            .map(|m| m + "\n")
+            .map_err(|e| anyhow!(e)),
+        other => bail!("`{other}`: use status, install or uninstall"),
     }
-    if out.is_empty() {
-        out.push_str("no service files\n");
-    }
-    out.push_str("unload it first with launchctl unload / systemctl --user disable --now gitkraft-agents.timer if it is running\n");
-    Ok(out)
 }
 
 /// Parses `args` (what follows `agents`).
@@ -616,7 +611,7 @@ mod tests {
         };
         let mut job = Job::new(&name, "daily 08:00");
         apply(&args, &mut job).expect("apply");
-        assert_eq!(job.schedule, "mon-fri 07:30");
+        assert_eq!(job.schedule, "weekdays 07:30");
         assert_eq!(job.harness, HarnessKind::Pi);
         assert_eq!(job.projects.visibility, Visibility::Public);
         assert_eq!(job.projects.hosts, ["github.com", "codeberg.org"]);
@@ -681,20 +676,52 @@ mod tests {
     }
 
     #[test]
-    fn the_service_ticks_every_minute_on_each_os() {
-        let mac = service_files("macos", "/bin/gk");
-        assert!(mac[0].0.ends_with("gitkraft.agents.plist"));
-        assert!(
-            mac[0].1.contains("<string>run-due</string>")
-                && mac[0].1.contains("<integer>60</integer>")
-        );
-        let linux = service_files("linux", "/bin/gk");
-        assert_eq!(linux.len(), 2);
-        assert!(
-            linux[0].1.contains("ExecStart=/bin/gk agents run-due")
-                && linux[1].1.contains("OnUnitActiveSec=1min")
-        );
-        assert!(service_files("windows", "x").is_empty());
+    fn a_task_takes_its_kind_instructions_and_a_typed_schedule_which_is_checked() {
+        let AgentsCmd::Add { name, args } = p(&[
+            "add",
+            "digest",
+            "--kind",
+            "task",
+            "--prompt",
+            "Summarise yesterday",
+            "--schedule",
+            "weekdays 08:15",
+            "--workdir",
+            "/tmp",
+            "--description",
+            "morning digest",
+        ])
+        .cmd
+        else {
+            panic!("add")
+        };
+        let mut job = Job::new(&name, "daily 08:00");
+        apply(&args, &mut job).expect("apply");
+        assert_eq!(job.kind, Kind::Task);
+        assert_eq!(job.schedule, "weekdays 08:15");
+        assert_eq!(job.workdir.as_deref(), Some("/tmp"));
+        assert!(!job.incomplete());
+        let AgentsCmd::Edit { args, .. } = p(&["edit", "digest", "--schedule", "whenever"]).cmd
+        else {
+            panic!("edit")
+        };
+        assert!(apply(&args, &mut job).is_err(), "bad schedules are refused");
+        assert_eq!(job.schedule, "weekdays 08:15");
+        let AgentsCmd::Edit { args, .. } = p(&["edit", "digest", "--kind", "magic"]).cmd else {
+            panic!("edit")
+        };
+        assert!(apply(&args, &mut job).is_err());
+    }
+
+    #[test]
+    fn the_service_is_a_subcommand_and_install_still_works() {
+        assert!(matches!(p(&["service"]).cmd, AgentsCmd::Service { action } if action == "status"));
+        assert!(matches!(
+            p(&["service", "install"]).cmd,
+            AgentsCmd::Service { .. }
+        ));
+        assert!(matches!(p(&["install"]).cmd, AgentsCmd::Install));
+        assert!(service("sideways").is_err());
     }
 
     #[test]
