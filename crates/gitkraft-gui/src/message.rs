@@ -83,6 +83,20 @@ pub enum Message {
     // ── Branches ──────────────────────────────────────────────────────────
     /// User clicked a branch name → checkout that branch.
     CheckoutBranch(String),
+    /// Open or close the branch sheet in the status bar.
+    ToggleBranchSheet,
+    /// Close the branch sheet.
+    CloseBranchSheet,
+    /// Grow the branch sheet to show remote branches, or shrink it.
+    ToggleBranchSheetExpanded,
+    /// The branch sheet search text changed.
+    BranchSheetQuery(String),
+    /// A branch was picked in the sheet (name, is remote).
+    BranchSheetCheckout(String, bool),
+    /// The sidebar branch search text changed.
+    BranchFilter(String),
+    /// The sidebar stash search text changed.
+    StashFilter(String),
     /// Async checkout completed.
     BranchCheckedOut(Result<(), String>),
     /// User submitted the new-branch form.

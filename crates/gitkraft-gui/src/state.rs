@@ -505,6 +505,17 @@ impl RepoTab {
 /// Top-level application state for the GitKraft GUI.
 #[derive(Debug)]
 pub struct GitKraft {
+    // ── Branch sheet and search boxes ─────────────────────────────────────
+    /// The branch sheet (bottom right) is open.
+    pub branch_sheet_open: bool,
+    /// The sheet shows remote branches too and is tall.
+    pub branch_sheet_expanded: bool,
+    /// Search text in the sheet.
+    pub branch_sheet_query: String,
+    /// Search text over the sidebar's local and remote branches.
+    pub branch_filter: String,
+    /// Search text over the sidebar's stashes.
+    pub stash_filter: String,
     // ── AI drafts ─────────────────────────────────────────────────────────
     /// The model picked for drafts (saved in `ai-model.toml`).
     pub ai_choice: gitkraft_hub::ai::AiChoice,
@@ -699,6 +710,11 @@ impl GitKraft {
 
         Self {
             ai_choice: gitkraft_hub::ai::AiChoice::load(),
+            branch_sheet_open: false,
+            branch_sheet_expanded: false,
+            branch_sheet_query: String::new(),
+            branch_filter: String::new(),
+            stash_filter: String::new(),
             ai_key_input: String::new(),
             ai_found: None,
             ai_discovering: false,

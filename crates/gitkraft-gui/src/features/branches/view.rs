@@ -258,6 +258,7 @@ pub(crate) fn view(state: &GitKraft) -> Element<'_, Message> {
         .branches
         .iter()
         .filter(|b| b.branch_type == BranchType::Local)
+        .filter(|b| crate::widgets::branch_sheet::matches(&b.name, &state.branch_filter))
         .enumerate()
         .map(|(local_index, branch)| {
             let is_current = branch.is_head;
@@ -370,6 +371,7 @@ pub(crate) fn view(state: &GitKraft) -> Element<'_, Message> {
         .branches
         .iter()
         .filter(|b| b.branch_type == BranchType::Remote)
+        .filter(|b| crate::widgets::branch_sheet::matches(&b.name, &state.branch_filter))
         .map(|branch| {
             let icon = icon!(icons::CLOUD, 12, c.muted);
 
@@ -451,8 +453,18 @@ pub(crate) fn view(state: &GitKraft) -> Element<'_, Message> {
         }
     }
 
+    let filter_row = container(
+        text_input("Search branches…", &state.branch_filter)
+            .on_input(Message::BranchFilter)
+            .padding(4)
+            .size(12),
+    )
+    .padding([2, 10])
+    .width(Length::Fill);
+
     let content = column![
         header_row,
+        filter_row,
         create_form,
         rename_form,
         tag_form,

@@ -58,6 +58,10 @@ pub(crate) fn view(state: &GitKraft) -> Element<'_, Message> {
     let stash_entries: Vec<Element<'_, Message>> = tab
         .stashes
         .iter()
+        .filter(|e| {
+            crate::widgets::branch_sheet::matches(&e.message, &state.stash_filter)
+                || crate::widgets::branch_sheet::matches(&e.ref_name(), &state.stash_filter)
+        })
         .map(|entry| {
             let index_label = text(entry.ref_name())
                 .size(11)
@@ -122,9 +126,19 @@ pub(crate) fn view(state: &GitKraft) -> Element<'_, Message> {
         }
     }
 
+    let filter_row = container(
+        text_input("Search stashes…", &state.stash_filter)
+            .on_input(Message::StashFilter)
+            .padding(4)
+            .size(12),
+    )
+    .padding([2, 10])
+    .width(Length::Fill);
+
     let content = column![
         header_row,
         input_row,
+        filter_row,
         scrollable(list_col)
             .height(Length::Fill)
             .direction(view_utils::thin_scrollbar())

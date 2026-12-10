@@ -1712,6 +1712,41 @@ impl GitKraft {
                 Task::none()
             }
 
+            Message::ToggleBranchSheet => {
+                self.branch_sheet_open = !self.branch_sheet_open;
+                self.branch_sheet_query.clear();
+                Task::none()
+            }
+            Message::CloseBranchSheet => {
+                self.branch_sheet_open = false;
+                Task::none()
+            }
+            Message::ToggleBranchSheetExpanded => {
+                self.branch_sheet_expanded = !self.branch_sheet_expanded;
+                Task::none()
+            }
+            Message::BranchSheetQuery(q) => {
+                self.branch_sheet_query = q.clone();
+                Task::none()
+            }
+            Message::BranchFilter(q) => {
+                self.branch_filter = q.clone();
+                Task::none()
+            }
+            Message::StashFilter(q) => {
+                self.stash_filter = q.clone();
+                Task::none()
+            }
+            Message::BranchSheetCheckout(name, remote) => {
+                self.branch_sheet_open = false;
+                let next = if *remote {
+                    Message::CheckoutRemoteBranch(name.clone())
+                } else {
+                    Message::CheckoutBranch(name.clone())
+                };
+                self.update(next)
+            }
+
             Message::Noop => Task::none(),
 
             Message::CherryPickCommits(oids) => {

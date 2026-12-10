@@ -264,7 +264,8 @@ impl GitKraft {
             ma
         };
 
-        self.with_about_overlay(with_menu)
+        let with_sheet = widgets::branch_sheet::overlay(self, with_menu);
+        self.with_about_overlay(with_sheet)
     }
 
     /// Stack the About dialog on top of `base` when it is open.
@@ -307,10 +308,13 @@ fn status_bar_view(state: &GitKraft) -> Element<'_, Message> {
     .clip(true);
 
     let branch_info: Element<'_, Message> = if let Some(ref branch) = tab.current_branch {
-        let icon = icon!(icons::GIT_BRANCH, 12, c.accent);
-        let label = text(branch.as_str()).size(12).color(c.text_primary);
-        row![icon, Space::new().width(4), label]
-            .align_y(Alignment::Center)
+        // A quiet icon and the branch name; a click opens the branch sheet.
+        let icon = icon!(icons::GIT_BRANCH, 12, c.muted);
+        let label = text(branch.as_str()).size(12).color(c.text_secondary);
+        iced::widget::button(row![icon, Space::new().width(4), label].align_y(Alignment::Center))
+            .padding([0, 4])
+            .style(theme::ghost_button)
+            .on_press(Message::ToggleBranchSheet)
             .into()
     } else {
         Space::new().into()
