@@ -331,7 +331,7 @@ async fn execute(
 ) -> Result<String> {
     let policy = Policy::load(&config_dir()?).map_err(|e| anyhow!(e))?;
     let llm: Option<Remote> = if job.harness == HarnessKind::Builtin {
-        crate::ai_cli::real_llm().ok()
+        gitkraft_hub::ai::remote_default().ok()
     } else {
         None
     };

@@ -105,6 +105,21 @@ fn render_jobs(
     if inner.height == 0 || inner.width == 0 {
         return;
     }
+    if let Some(w) = a.service_warning() {
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                format!(" ! {w}"),
+                Style::default().fg(theme.warning),
+            ))
+            .wrap(ratatui::widgets::Wrap { trim: true }),
+            Rect::new(
+                inner.x,
+                inner.y + inner.height.saturating_sub(3),
+                inner.width,
+                3,
+            ),
+        );
+    }
     if let Some(e) = &a.load_error {
         frame.render_widget(
             Paragraph::new(Span::styled(

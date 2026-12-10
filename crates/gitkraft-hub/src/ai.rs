@@ -477,6 +477,92 @@ pub fn remote_default() -> Result<Remote, AiError> {
     remote_from_env(DynClient::new(http))
 }
 
+/// A model that is either the HTTP one or a local agent (`pi`, `copilot`) asked in print mode.
+///
+/// A GUI started from the Dock or a launcher has no `GITKRAFT_AI_*` or API key in its
+/// environment, so without this fallback every draft would fail there.
+#[derive(Debug)]
+pub enum AnyLlm {
+    /// Anthropic / OpenAI-compatible over HTTP.
+    Remote(Remote),
+    /// A local agent program, with the full path found.
+    Agent(std::path::PathBuf),
+}
+
+impl Llm for AnyLlm {
+    async fn complete(&self, system: &str, user: &str) -> Result<String, AiError> {
+        match self {
+            Self::Remote(r) => r.complete(system, user).await,
+            Self::Agent(program) => {
+                let program = program.clone();
+                let prompt = format!(
+                    "{system}\n\nAnswer with the text only; do not use tools, do not edit files.\n\n{user}"
+                );
+                crate::wiki_git::blocking(move || {
+                    let args = vec!["-p".to_string(), prompt];
+                    let path = crate::agent_watch::service::service_path(
+                        &dirs_home(),
+                        &std::env::var("PATH").unwrap_or_default(),
+                    );
+                    let out = std::process::Command::new(&program)
+                        .args(&args)
+                        .env("PATH", path)
+                        .stdin(std::process::Stdio::null())
+                        .output()
+                        .map_err(|e| AiError::Transport(format!("{}: {e}", program.display())))?;
+                    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if out.status.success() && !text.is_empty() {
+                        Ok(text)
+                    } else {
+                        let err = String::from_utf8_lossy(&out.stderr);
+                        Err(AiError::Transport(format!(
+                            "{} failed: {}",
+                            program.display(),
+                            err.trim().lines().last().unwrap_or("no output")
+                        )))
+                    }
+                })
+                .await
+                .map_err(AiError::Transport)?
+            }
+        }
+    }
+}
+
+fn dirs_home() -> std::path::PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default()
+}
+
+/// The HTTP model when a key is configured, else the first local agent found (`pi`, `copilot`).
+///
+/// Reads the keyring, which may block: call it off the UI thread.
+///
+/// # Errors
+/// The HTTP model's error when no local agent exists either.
+pub fn default_llm() -> Result<AnyLlm, AiError> {
+    match remote_default() {
+        Ok(r) => Ok(AnyLlm::Remote(r)),
+        Err(e) => {
+            let path = crate::agent_watch::service::service_path(
+                &dirs_home(),
+                &std::env::var("PATH").unwrap_or_default(),
+            );
+            for name in ["pi", "copilot"] {
+                if let Some(p) = std::env::split_paths(&path)
+                    .map(|d| d.join(name))
+                    .find(|c| c.is_file())
+                {
+                    return Ok(AnyLlm::Agent(p));
+                }
+            }
+            Err(e)
+        }
+    }
+}
+
 /// Reads the log of `job` and gathers what the model is told about its failure.
 ///
 /// # Errors

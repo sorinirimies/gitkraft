@@ -1686,6 +1686,9 @@ fn agents<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
                 text(a.service_line().unwrap_or_default())
                     .size(11)
                     .color(c.text_secondary),
+                text(a.service_warning().unwrap_or_default())
+                    .size(11)
+                    .color(c.yellow),
                 small(
                     if a.service_on() {
                         "Turn the background service off"

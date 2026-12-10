@@ -166,7 +166,7 @@ pub(crate) fn update(state: &mut GitKraft, message: Message) -> Task<Message> {
             tab.status_message = Some("Asking the AI for a commit message…".into());
             Task::perform(
                 async move {
-                    let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
+                    let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::default_llm)
                         .await
                         .map_err(|e| e.to_string())?
                         .map_err(|e| e.to_string())?;

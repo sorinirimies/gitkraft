@@ -1860,7 +1860,7 @@ async fn agents_page(cx: &Cx) -> Result<impl View> {
             a.load_error.clone(),
             a.running.is_some(),
             a.auto,
-            (svc_on, svc_line, svc_class),
+            (svc_on, svc_line, svc_class, a.service_warning()),
         )
     });
     let (
@@ -1877,7 +1877,7 @@ async fn agents_page(cx: &Cx) -> Result<impl View> {
         auto,
         svc,
     ) = page;
-    let (svc_on, svc_line, svc_class) = svc;
+    let (svc_on, svc_line, svc_class, svc_warn) = svc;
     let run_flag = if running { "yes" } else { "" };
     let add = act_json(serde_json::json!({"action": "agent_add"}));
     let globs_act = act_json(serde_json::json!({"action": "agent_globs"}));
@@ -1913,6 +1913,7 @@ async fn agents_page(cx: &Cx) -> Result<impl View> {
             <div class="panel svc">
                 <span class=(svc_class)>"●"</span>" "<b>"Run when GitKraft is closed"</b>
                 <div class="meta">(svc_line)</div>
+                if let Some(w) = svc_warn { <div class="warn">(w)</div> }
                 <div class="bar">
                     <button class=(if svc_on { "" } else { "primary" }) data-act=(svc_act) onclick="actBtn(this)">(if svc_on { "Turn off" } else { "Turn on" })</button>
                     <button data-act=(auto_act) onclick="actBtn(this)" title="While this page's server is up it starts due routines itself">(if auto { "Pause while open" } else { "Resume while open" })</button>

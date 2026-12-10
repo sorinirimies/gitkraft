@@ -156,6 +156,16 @@ impl AgentsState {
             .map(|s| s.describe(chrono::Utc::now()))
     }
 
+    /// A warning while routines would stop with the app: the service is off and some routine is
+    /// enabled. `None` when nothing is at risk.
+    #[must_use]
+    pub fn service_warning(&self) -> Option<String> {
+        (!self.service_on() && self.cfg.jobs.iter().any(|j| j.enabled)).then(|| {
+            "Routines only run while GitKraft is open. Turn on the background service to run them when it is closed."
+                .to_string()
+        })
+    }
+
     /// Is the background service on and ticking?
     #[must_use]
     pub fn service_on(&self) -> bool {
