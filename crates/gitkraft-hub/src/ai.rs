@@ -85,6 +85,115 @@ impl Provider {
     }
 }
 
+/// The model picked in a front-end, kept in `ai-model.toml` in the config folder. What is set
+/// here wins over `GITKRAFT_AI_*`, so a GUI started from a launcher (no shell environment) still
+/// uses it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AiChoice {
+    /// `anthropic` or `openai` (also Ollama, LM Studio, vLLM through `base_url`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    /// Model name; empty: the provider's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Endpoint, for a local server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+}
+
+impl AiChoice {
+    fn path() -> Option<std::path::PathBuf> {
+        crate::commit_ai::global_dir().map(|d| d.join("ai-model.toml"))
+    }
+
+    /// The saved choice; nothing set when there is no file or it is broken.
+    #[must_use]
+    pub fn load() -> Self {
+        Self::path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|t| toml::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    /// Saves the choice.
+    ///
+    /// # Errors
+    /// The file cannot be written.
+    pub fn save(&self) -> Result<(), String> {
+        let p = Self::path().ok_or("no config directory")?;
+        if let Some(d) = p.parent() {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(p, toml::to_string_pretty(self).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())
+    }
+
+    /// `base` with what is set here laid over it. A new provider brings its own default model and
+    /// endpoint unless these are set too.
+    #[must_use]
+    pub fn apply(&self, base: AiConfig) -> AiConfig {
+        let mut c = base;
+        if let Some(p) = self.provider.as_deref().and_then(Provider::parse)
+            && p != c.provider
+        {
+            c = AiConfig::from_env(&|n: &str| match n {
+                "GITKRAFT_AI_PROVIDER" => Some(p.name().to_string()),
+                _ => None,
+            });
+        }
+        if let Some(m) = self
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+        {
+            c.model = m.to_string();
+        }
+        if let Some(u) = self
+            .base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+        {
+            c.base_url = u.trim_end_matches('/').to_string();
+        }
+        c
+    }
+}
+
+impl Provider {
+    /// Both providers.
+    pub const ALL: [Self; 2] = [Self::Anthropic, Self::OpenAi];
+
+    /// Models worth offering; any other name can be typed.
+    #[must_use]
+    pub fn models(self) -> &'static [&'static str] {
+        match self {
+            Self::Anthropic => &["claude-sonnet-4-5", "claude-haiku-4-5", "claude-opus-4-1"],
+            Self::OpenAi => &["gpt-4o-mini", "gpt-4o", "gpt-4.1", "gpt-4.1-mini"],
+        }
+    }
+
+    /// Stores `key` in the keyring for this provider.
+    ///
+    /// # Errors
+    /// The keyring refuses.
+    pub fn save_key(self, key: &str) -> Result<(), String> {
+        use gitkraft_platforms::credentials::SecretStore;
+        gitkraft_platforms::credentials::SystemKeyring
+            .set(&self.keyring_host(), &Secret::new(key.trim()))
+    }
+}
+
+impl std::fmt::Display for Provider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Anthropic => "Anthropic",
+            Self::OpenAi => "OpenAI / local",
+        })
+    }
+}
+
 /// Provider, model and endpoint; no secret.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiConfig {
@@ -227,6 +336,191 @@ impl Remote {
             headers,
             body: Some(body.to_string().into_bytes()),
         }
+    }
+}
+
+impl Remote {
+    fn agent_request(
+        &self,
+        system: &str,
+        history: &[crate::agent::Msg],
+        tools: &[crate::agent::ToolSpec],
+    ) -> Request {
+        use crate::agent::Msg;
+        let schema = |t: &crate::agent::ToolSpec| -> Value {
+            serde_json::from_str(t.schema).unwrap_or_else(|_| json!({"type": "object"}))
+        };
+        let (url, body, mut headers) = match self.config.provider {
+            Provider::Anthropic => {
+                let mut messages: Vec<Value> = Vec::new();
+                for m in history {
+                    match m {
+                        Msg::User(t) => messages.push(json!({"role": "user", "content": t})),
+                        Msg::Assistant(t, calls) => {
+                            let mut blocks = Vec::new();
+                            if !t.trim().is_empty() {
+                                blocks.push(json!({"type": "text", "text": t}));
+                            }
+                            for c in calls {
+                                blocks.push(json!({"type": "tool_use", "id": c.id, "name": c.name, "input": c.args}));
+                            }
+                            messages.push(json!({"role": "assistant", "content": blocks}));
+                        }
+                        Msg::Result(id, _, text) => {
+                            let block =
+                                json!({"type": "tool_result", "tool_use_id": id, "content": text});
+                            // Results of one turn share one user message.
+                            match messages.last_mut() {
+                                Some(l) if l["role"] == "user" && l["content"].is_array() => {
+                                    if let Some(a) = l["content"].as_array_mut() {
+                                        a.push(block);
+                                    }
+                                }
+                                _ => messages.push(json!({"role": "user", "content": [block]})),
+                            }
+                        }
+                    }
+                }
+                let mut b = json!({"model": self.config.model, "max_tokens": 2000, "system": system, "messages": messages});
+                if !tools.is_empty() {
+                    b["tools"] = tools
+                        .iter()
+                        .map(|t| json!({"name": t.name, "description": t.about, "input_schema": schema(t)}))
+                        .collect();
+                }
+                (
+                    format!("{}/v1/messages", self.config.base_url),
+                    b,
+                    vec![("anthropic-version".to_string(), "2023-06-01".to_string())],
+                )
+            }
+            Provider::OpenAi => {
+                let mut messages = vec![json!({"role": "system", "content": system})];
+                for m in history {
+                    match m {
+                        Msg::User(t) => messages.push(json!({"role": "user", "content": t})),
+                        Msg::Assistant(t, calls) => {
+                            let mut a = json!({"role": "assistant", "content": t});
+                            if !calls.is_empty() {
+                                a["tool_calls"] = calls
+                                    .iter()
+                                    .map(|c| json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.args.to_string()}}))
+                                    .collect();
+                            }
+                            messages.push(a);
+                        }
+                        Msg::Result(id, _, text) => {
+                            messages
+                                .push(json!({"role": "tool", "tool_call_id": id, "content": text}));
+                        }
+                    }
+                }
+                let mut b = json!({"model": self.config.model, "messages": messages});
+                if !tools.is_empty() {
+                    b["tools"] = tools
+                        .iter()
+                        .map(|t| json!({"type": "function", "function": {"name": t.name, "description": t.about, "parameters": schema(t)}}))
+                        .collect();
+                }
+                (
+                    format!("{}/chat/completions", self.config.base_url),
+                    b,
+                    Vec::new(),
+                )
+            }
+        };
+        if let Some(k) = &self.key {
+            headers.push(match self.config.provider {
+                Provider::Anthropic => ("x-api-key".into(), k.expose().into()),
+                Provider::OpenAi => ("authorization".into(), format!("Bearer {}", k.expose())),
+            });
+        }
+        headers.push(("content-type".into(), "application/json".into()));
+        Request {
+            method: Method::Post,
+            url,
+            headers,
+            body: Some(body.to_string().into_bytes()),
+        }
+    }
+}
+
+/// What a tool-calling answer holds in either dialect.
+fn turn_of(provider: Provider, v: &Value) -> Option<crate::agent::Turn> {
+    use crate::agent::{ToolCall, Turn};
+    let (text, calls): (String, Vec<ToolCall>) = match provider {
+        Provider::Anthropic => {
+            let blocks = v["content"].as_array()?;
+            let text = blocks
+                .iter()
+                .filter_map(|b| b["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("");
+            let calls = blocks
+                .iter()
+                .filter(|b| b["type"] == "tool_use")
+                .map(|b| ToolCall {
+                    id: b["id"].as_str().unwrap_or_default().to_string(),
+                    name: b["name"].as_str().unwrap_or_default().to_string(),
+                    args: b["input"].clone(),
+                })
+                .collect();
+            (text, calls)
+        }
+        Provider::OpenAi => {
+            let m = &v["choices"][0]["message"];
+            let calls = m["tool_calls"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .map(|c| ToolCall {
+                            id: c["id"].as_str().unwrap_or_default().to_string(),
+                            name: c["function"]["name"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_string(),
+                            args: c["function"]["arguments"]
+                                .as_str()
+                                .and_then(|s| serde_json::from_str(s).ok())
+                                .unwrap_or(Value::Null),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            (m["content"].as_str().unwrap_or_default().to_string(), calls)
+        }
+    };
+    let calls: Vec<ToolCall> = calls;
+    if calls.is_empty() {
+        let t = text.trim().to_string();
+        (!t.is_empty()).then_some(Turn::Answer(t))
+    } else {
+        Some(Turn::Calls(text, calls))
+    }
+}
+
+impl crate::agent::ToolLlm for Remote {
+    async fn turn(
+        &self,
+        system: &str,
+        history: &[crate::agent::Msg],
+        tools: &[crate::agent::ToolSpec],
+    ) -> Result<crate::agent::Turn, AiError> {
+        let res = self
+            .client
+            .send(self.agent_request(system, history, tools))
+            .await
+            .map_err(|e| AiError::Transport(e.to_string()))?;
+        let v: Value = serde_json::from_slice(&res.body).unwrap_or(Value::Null);
+        if !(200..300).contains(&res.status) {
+            let msg = v["error"]["message"]
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| res.text().chars().take(200).collect());
+            return Err(AiError::Provider(res.status, msg));
+        }
+        turn_of(self.config.provider, &v)
+            .ok_or_else(|| AiError::Transport("the AI answer had no text".into()))
     }
 }
 
@@ -460,7 +754,7 @@ pub async fn explain_failure(llm: &impl Llm, ctx: &FailureContext) -> Result<Str
 /// No key for a provider that needs one.
 pub fn remote_from_env(client: DynClient) -> Result<Remote, AiError> {
     let env = |n: &str| std::env::var(n).ok();
-    let config = AiConfig::from_env(&env);
+    let config = AiChoice::load().apply(AiConfig::from_env(&env));
     let key = config.key(&env, &gitkraft_platforms::credentials::SystemKeyring)?;
     Ok(Remote::new(client, config, key))
 }
@@ -475,92 +769,6 @@ pub fn remote_default() -> Result<Remote, AiError> {
     let http =
         gitkraft_platforms::ReqwestClient::new().map_err(|e| AiError::Transport(e.to_string()))?;
     remote_from_env(DynClient::new(http))
-}
-
-/// A model that is either the HTTP one or a local agent (`pi`, `copilot`) asked in print mode.
-///
-/// A GUI started from the Dock or a launcher has no `GITKRAFT_AI_*` or API key in its
-/// environment, so without this fallback every draft would fail there.
-#[derive(Debug)]
-pub enum AnyLlm {
-    /// Anthropic / OpenAI-compatible over HTTP.
-    Remote(Remote),
-    /// A local agent program, with the full path found.
-    Agent(std::path::PathBuf),
-}
-
-impl Llm for AnyLlm {
-    async fn complete(&self, system: &str, user: &str) -> Result<String, AiError> {
-        match self {
-            Self::Remote(r) => r.complete(system, user).await,
-            Self::Agent(program) => {
-                let program = program.clone();
-                let prompt = format!(
-                    "{system}\n\nAnswer with the text only; do not use tools, do not edit files.\n\n{user}"
-                );
-                crate::wiki_git::blocking(move || {
-                    let args = vec!["-p".to_string(), prompt];
-                    let path = crate::agent_watch::service::service_path(
-                        &dirs_home(),
-                        &std::env::var("PATH").unwrap_or_default(),
-                    );
-                    let out = std::process::Command::new(&program)
-                        .args(&args)
-                        .env("PATH", path)
-                        .stdin(std::process::Stdio::null())
-                        .output()
-                        .map_err(|e| AiError::Transport(format!("{}: {e}", program.display())))?;
-                    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                    if out.status.success() && !text.is_empty() {
-                        Ok(text)
-                    } else {
-                        let err = String::from_utf8_lossy(&out.stderr);
-                        Err(AiError::Transport(format!(
-                            "{} failed: {}",
-                            program.display(),
-                            err.trim().lines().last().unwrap_or("no output")
-                        )))
-                    }
-                })
-                .await
-                .map_err(AiError::Transport)?
-            }
-        }
-    }
-}
-
-fn dirs_home() -> std::path::PathBuf {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(std::path::PathBuf::from)
-        .unwrap_or_default()
-}
-
-/// The HTTP model when a key is configured, else the first local agent found (`pi`, `copilot`).
-///
-/// Reads the keyring, which may block: call it off the UI thread.
-///
-/// # Errors
-/// The HTTP model's error when no local agent exists either.
-pub fn default_llm() -> Result<AnyLlm, AiError> {
-    match remote_default() {
-        Ok(r) => Ok(AnyLlm::Remote(r)),
-        Err(e) => {
-            let path = crate::agent_watch::service::service_path(
-                &dirs_home(),
-                &std::env::var("PATH").unwrap_or_default(),
-            );
-            for name in ["pi", "copilot"] {
-                if let Some(p) = std::env::split_paths(&path)
-                    .map(|d| d.join(name))
-                    .find(|c| c.is_file())
-                {
-                    return Ok(AnyLlm::Agent(p));
-                }
-            }
-            Err(e)
-        }
-    }
 }
 
 /// Reads the log of `job` and gathers what the model is told about its failure.
@@ -618,6 +826,23 @@ impl FakeLlm {
     #[must_use]
     pub fn prompts(&self) -> Vec<(String, String)> {
         self.prompts.lock().map(|p| p.clone()).unwrap_or_default()
+    }
+}
+
+impl crate::agent::ToolLlm for FakeLlm {
+    async fn turn(
+        &self,
+        system: &str,
+        history: &[crate::agent::Msg],
+        _tools: &[crate::agent::ToolSpec],
+    ) -> Result<crate::agent::Turn, AiError> {
+        let user = match history.first() {
+            Some(crate::agent::Msg::User(t)) => t.as_str(),
+            _ => "",
+        };
+        self.complete(system, user)
+            .await
+            .map(crate::agent::Turn::Answer)
     }
 }
 
@@ -695,6 +920,89 @@ mod tests {
         assert!(f.contains("early problem") && f.contains("the very end"));
         assert!(f.contains("log cut"));
         assert!(!f.contains("noise line 5\n"));
+    }
+
+    #[test]
+    fn a_picked_model_wins_over_the_environment_and_a_new_provider_brings_its_defaults() {
+        let base = AiConfig::from_env(&|_: &str| None);
+        assert_eq!(base.provider, Provider::Anthropic);
+        let pick = AiChoice {
+            provider: Some("openai".into()),
+            ..AiChoice::default()
+        };
+        let c = pick.apply(base.clone());
+        assert_eq!(
+            (c.provider, c.model.as_str()),
+            (Provider::OpenAi, "gpt-4o-mini")
+        );
+        let c = AiChoice {
+            model: Some(" claude-opus-4-1 ".into()),
+            ..AiChoice::default()
+        }
+        .apply(base);
+        assert_eq!(c.model, "claude-opus-4-1");
+    }
+
+    #[test]
+    fn tool_turns_are_read_and_written_in_both_dialects() {
+        use crate::agent::{Msg, ToolCall, Turn};
+        let a = json!({"content": [{"type":"text","text":"hm"},{"type":"tool_use","id":"t1","name":"list_files","input":{"dir":"src"}}]});
+        let Some(Turn::Calls(_, c)) = turn_of(Provider::Anthropic, &a) else {
+            panic!("calls")
+        };
+        assert_eq!(
+            (c[0].id.as_str(), c[0].args["dir"].as_str()),
+            ("t1", Some("src"))
+        );
+        let o = json!({"choices":[{"message":{"content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a\"}"}}]}}]});
+        let Some(Turn::Calls(_, c)) = turn_of(Provider::OpenAi, &o) else {
+            panic!("calls")
+        };
+        assert_eq!(c[0].args["path"], "a");
+        assert!(matches!(
+            turn_of(
+                Provider::OpenAi,
+                &json!({"choices":[{"message":{"content":"x"}}]})
+            ),
+            Some(Turn::Answer(_))
+        ));
+
+        let remote = |p: &'static str| {
+            Remote::new(
+                DynClient::new(gitkraft_platforms::ReqwestClient::new().expect("http")),
+                AiConfig::from_env(&move |n: &str| {
+                    (n == "GITKRAFT_AI_PROVIDER").then(|| p.to_string())
+                }),
+                None,
+            )
+        };
+        let call = ToolCall {
+            id: "t1".into(),
+            name: "list_files".into(),
+            args: json!({}),
+        };
+        let h = [
+            Msg::User("go".into()),
+            Msg::Assistant(String::new(), vec![call]),
+            Msg::Result("t1".into(), "list_files".into(), "a.txt".into()),
+        ];
+        let body = |r: &Remote| {
+            serde_json::from_slice::<Value>(
+                &r.agent_request("s", &h, &crate::agent::TOOLS)
+                    .body
+                    .expect("body"),
+            )
+            .expect("json")
+        };
+        let b = body(&remote("anthropic"));
+        assert_eq!(b["tools"].as_array().map(Vec::len), Some(4));
+        assert_eq!(b["messages"][2]["content"][0]["type"], "tool_result");
+        let b = body(&remote("openai"));
+        assert_eq!(b["messages"][3]["role"], "tool");
+        assert_eq!(
+            b["messages"][2]["tool_calls"][0]["function"]["name"],
+            "list_files"
+        );
     }
 
     #[test]

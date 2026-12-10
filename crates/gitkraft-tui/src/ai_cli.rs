@@ -63,8 +63,8 @@ pub async fn message(
 }
 
 /// The model from the environment and the keyring.
-pub(crate) fn real_llm() -> Result<gitkraft_hub::ai::AnyLlm> {
-    Ok(gitkraft_hub::ai::default_llm()?)
+pub(crate) fn real_llm() -> Result<Remote> {
+    Ok(gitkraft_hub::ai::remote_default()?)
 }
 
 /// A drafted message for the repository at `dir`, blocking; for a background thread of a UI.

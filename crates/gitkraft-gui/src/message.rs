@@ -157,6 +157,14 @@ pub enum Message {
     CommitMessageChanged(String),
     /// User clicked "Commit".
     CreateCommit,
+    /// The AI provider for drafts was picked.
+    AiProviderPicked(gitkraft_hub::ai::Provider),
+    /// The AI model box changed.
+    AiModelInput(String),
+    /// The AI key box changed.
+    AiKeyInput(String),
+    /// Store the typed key in the system keyring.
+    AiSaveKey,
     /// User asked the AI to draft a message for what is staged.
     DraftCommitMessage,
     /// The draft arrived: the message and the style rules it breaks.

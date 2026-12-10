@@ -3,7 +3,7 @@
 //! layout.
 
 use iced::widget::{
-    Space, button, column, container, mouse_area, row, scrollable, text, text_input,
+    Space, button, column, container, mouse_area, pick_list, row, scrollable, text, text_input,
 };
 use iced::{Alignment, Element, Font, Length};
 
@@ -334,6 +334,43 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
             .style(theme::toolbar_button),
         can_draft.then_some(Message::DraftCommitMessage),
     );
+    let provider = state_provider(&state.ai_choice);
+    let model_default = provider.models()[0];
+    let ai_row = column![
+        row![
+            pick_list(
+                gitkraft_hub::ai::Provider::ALL,
+                Some(provider),
+                Message::AiProviderPicked
+            )
+            .text_size(11)
+            .width(Length::Shrink),
+            text_input(
+                model_default,
+                state.ai_choice.model.as_deref().unwrap_or("")
+            )
+            .on_input(Message::AiModelInput)
+            .size(11)
+            .width(Length::Fill),
+        ]
+        .spacing(4),
+        row![
+            text_input("API key (stored in the keyring)", &state.ai_key_input)
+                .secure(true)
+                .on_input(Message::AiKeyInput)
+                .on_submit(Message::AiSaveKey)
+                .size(11)
+                .width(Length::Fill),
+            button(text("Save key").size(11))
+                .padding([2, 8])
+                .style(theme::toolbar_button)
+                .on_press_maybe(
+                    (!state.ai_key_input.trim().is_empty()).then_some(Message::AiSaveKey)
+                ),
+        ]
+        .spacing(4),
+    ]
+    .spacing(2);
     let body_hint: Element<'_, Message> = if tab.commit_body.is_empty() {
         Space::new().height(0).into()
     } else {
@@ -372,6 +409,7 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
                 char_hint,
                 body_hint,
                 draft_btn,
+                ai_row,
                 Space::new().height(4),
                 commit_btn,
                 Space::new().height(4),
@@ -386,4 +424,13 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
     .height(Length::Fill);
 
     view_utils::surface_panel(content, Length::FillPortion(2))
+}
+
+/// The provider in the saved choice (Anthropic when none).
+fn state_provider(choice: &gitkraft_hub::ai::AiChoice) -> gitkraft_hub::ai::Provider {
+    choice
+        .provider
+        .as_deref()
+        .and_then(gitkraft_hub::ai::Provider::parse)
+        .unwrap_or(gitkraft_hub::ai::Provider::Anthropic)
 }

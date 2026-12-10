@@ -505,6 +505,11 @@ impl RepoTab {
 /// Top-level application state for the GitKraft GUI.
 #[derive(Debug)]
 pub struct GitKraft {
+    // ── AI drafts ─────────────────────────────────────────────────────────
+    /// The model picked for drafts (saved in `ai-model.toml`).
+    pub ai_choice: gitkraft_hub::ai::AiChoice,
+    /// The API key being typed (never kept after it is saved).
+    pub ai_key_input: String,
     // ── Tabs ──────────────────────────────────────────────────────────────
     /// All open repository tabs.
     pub tabs: Vec<RepoTab>,
@@ -689,6 +694,8 @@ impl GitKraft {
         };
 
         Self {
+            ai_choice: gitkraft_hub::ai::AiChoice::load(),
+            ai_key_input: String::new(),
             tabs: vec![RepoTab::new_empty()],
             active_tab: 0,
 

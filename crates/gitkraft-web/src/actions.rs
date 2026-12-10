@@ -974,7 +974,7 @@ async fn perform_inner(session: &Session, req: ActionRequest) -> Result<String, 
             job_id,
         } => {
             let repo = repo_of(&repo)?;
-            let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::default_llm)
+            let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
                 .await
                 .map_err(|e| e.to_string())?
                 .map_err(|e| e.to_string())?;
@@ -990,14 +990,14 @@ async fn perform_inner(session: &Session, req: ActionRequest) -> Result<String, 
             let action = gitkraft_hub::review_ai::Action::parse(&what)
                 .ok_or("what must be summary, catch_up or review")?;
             session.ai_policy()?.check(&repo.host, action)?;
-            let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::default_llm)
+            let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
                 .await
                 .map_err(|e| e.to_string())?
                 .map_err(|e| e.to_string())?;
             return pr_ai_with(session, &llm, &repo, number, action, since.as_deref()).await;
         }
         ActionRequest::Triage => {
-            let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::default_llm)
+            let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
                 .await
                 .map_err(|e| e.to_string())?
                 .map_err(|e| e.to_string())?;

@@ -400,7 +400,13 @@ pub async fn suggest(
     let answer = llm
         .complete(&system_prompt(style), &user_prompt(input))
         .await?;
-    let parts = parse_answer(&answer);
+    Ok(finish(style, &answer, &input.branch))
+}
+
+/// The message and the rule warnings for the model's `answer`.
+#[must_use]
+pub fn finish(style: &RawStyle, answer: &str, branch: &str) -> Suggestion {
+    let parts = parse_answer(answer);
     let mut warnings = Vec::new();
     let max = style.max_subject.unwrap_or(72);
     if parts.subject.chars().count() > max {
@@ -426,10 +432,10 @@ pub async fn suggest(
             scopes.join(", ")
         ));
     }
-    Ok(Suggestion {
-        message: render(style, &parts, &input.branch),
+    Suggestion {
+        message: render(style, &parts, branch),
         warnings,
-    })
+    }
 }
 
 /// Splits a message into its subject line and the body after it, for a front-end whose commit
@@ -455,15 +461,22 @@ pub fn global_dir() -> Option<std::path::PathBuf> {
 /// # Errors
 /// Nothing staged, a broken style file, or the model call.
 pub async fn draft(
-    llm: &impl Llm,
+    llm: &impl crate::agent::ToolLlm,
     dir: &Path,
     global: Option<&Path>,
 ) -> Result<Suggestion, String> {
     let style = RawStyle::load(dir, global)?;
     let input = gather(dir, style.examples_from_history.unwrap_or(8))?;
-    suggest(llm, &style, &input)
+    let system = format!(
+        "{} You are an agent with read-only tools over the repository: when the diff below is cut \
+or unclear, look at the staged diff of a file, recent commits, a file or the file list before you \
+answer. Then answer with the JSON object only.",
+        system_prompt(&style)
+    );
+    let answer = crate::agent::run(llm, dir, &system, &user_prompt(&input), &|_| {})
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(finish(&style, &answer, &input.branch))
 }
 
 #[cfg(test)]

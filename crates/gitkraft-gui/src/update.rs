@@ -265,6 +265,10 @@ impl GitKraft {
             Message::CommitMessageChanged(_)
             | Message::CreateCommit
             | Message::DraftCommitMessage
+            | Message::AiProviderPicked(_)
+            | Message::AiModelInput(_)
+            | Message::AiKeyInput(_)
+            | Message::AiSaveKey
             | Message::CommitDrafted(_)
             | Message::CommitCreated(_) => crate::features::commits::update::update(self, message),
 

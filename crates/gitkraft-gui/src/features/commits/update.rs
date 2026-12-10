@@ -153,6 +153,42 @@ pub(crate) fn update(state: &mut GitKraft, message: Message) -> Task<Message> {
 
         Message::CommitMessageChanged(msg) => set_field!(state, commit_message, msg),
 
+        Message::AiProviderPicked(p) => {
+            state.ai_choice.provider = Some(p.name().to_string());
+            // A new provider has other models: go back to its default.
+            state.ai_choice.model = None;
+            state.ai_choice.base_url = None;
+            save_ai_choice(state);
+            Task::none()
+        }
+        Message::AiModelInput(m) => {
+            state.ai_choice.model = (!m.trim().is_empty()).then(|| m.clone());
+            save_ai_choice(state);
+            Task::none()
+        }
+        Message::AiKeyInput(k) => {
+            state.ai_key_input = k.clone();
+            Task::none()
+        }
+        Message::AiSaveKey => {
+            let key = std::mem::take(&mut state.ai_key_input);
+            let provider = state
+                .ai_choice
+                .provider
+                .as_deref()
+                .and_then(gitkraft_hub::ai::Provider::parse)
+                .unwrap_or(gitkraft_hub::ai::Provider::Anthropic);
+            let tab = state.active_tab_mut();
+            match provider.save_key(&key) {
+                Ok(()) => {
+                    tab.error_message = None;
+                    tab.status_message = Some(format!("{provider} key saved in the keyring"));
+                }
+                Err(e) => tab.error_message = Some(format!("Could not save the key: {e}")),
+            }
+            Task::none()
+        }
+
         Message::DraftCommitMessage => {
             let tab = state.active_tab_mut();
             let Some(path) = tab.repo_path.clone() else {
@@ -166,7 +202,7 @@ pub(crate) fn update(state: &mut GitKraft, message: Message) -> Task<Message> {
             tab.status_message = Some("Asking the AI for a commit message…".into());
             Task::perform(
                 async move {
-                    let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::default_llm)
+                    let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
                         .await
                         .map_err(|e| e.to_string())?
                         .map_err(|e| e.to_string())?;
@@ -362,5 +398,12 @@ pub(crate) fn update(state: &mut GitKraft, message: Message) -> Task<Message> {
         }
 
         _ => Task::none(),
+    }
+}
+
+/// Writes the picked model; a failure is shown instead of lost.
+fn save_ai_choice(state: &mut GitKraft) {
+    if let Err(e) = state.ai_choice.save() {
+        state.active_tab_mut().error_message = Some(format!("Could not save the AI model: {e}"));
     }
 }

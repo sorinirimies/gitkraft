@@ -1694,7 +1694,7 @@ impl HubState {
             async move {
                 let ci = api.ci(&run.repo.host).ok_or("no account")?;
                 let ctx = gitkraft_hub::ai::failure_context(ci, &run, &job).await?;
-                let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::default_llm)
+                let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
                     .await
                     .map_err(|e| e.to_string())?
                     .map_err(|e| e.to_string())?;
@@ -1746,7 +1746,7 @@ impl HubState {
                     .pr_detail(&pr.repo, pr.number)
                     .await
                     .map_err(|e| e.to_string())?;
-                let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::default_llm)
+                let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
                     .await
                     .map_err(|e| e.to_string())?
                     .map_err(|e| e.to_string())?;
@@ -1799,7 +1799,7 @@ impl HubState {
         self.notice = Some(("asking the AI to triage the inbox…".into(), true));
         Task::perform(
             async move {
-                let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::default_llm)
+                let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
                     .await
                     .map_err(|e| e.to_string())?
                     .map_err(|e| e.to_string())?;
