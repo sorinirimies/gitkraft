@@ -109,16 +109,16 @@ pub fn find_runner() -> Option<PathBuf> {
 #[must_use]
 pub fn service_path(home: &Path, current: &str) -> String {
     let mut parts: Vec<String> = current
-        .split(if cfg!(windows) { ';' } else { ':' })
+        .split(':')
         .filter(|p| !p.is_empty())
         .map(String::from)
         .collect();
     for extra in [
         "/opt/homebrew/bin".to_string(),
         "/usr/local/bin".to_string(),
-        home.join(".cargo/bin").display().to_string(),
-        home.join(".local/bin").display().to_string(),
-        home.join(".bun/bin").display().to_string(),
+        format!("{}/.cargo/bin", home.display()),
+        format!("{}/.local/bin", home.display()),
+        format!("{}/.bun/bin", home.display()),
         "/usr/bin".to_string(),
         "/bin".to_string(),
     ] {

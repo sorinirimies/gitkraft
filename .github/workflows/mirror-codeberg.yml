@@ -42,6 +42,6 @@ jobs:
           fi
           basic=$(printf '%s:%s' "$CODEBERG_USER" "$CODEBERG_TOKEN" | base64 -w0)
           echo "::add-mask::$basic"
-          git -c "http.extraheader=Authorization: Basic $basic" push \
+          git -c "http.extraheader=Authorization: Basic $basic" push --force \
             "https://codeberg.org/${GITHUB_REPOSITORY}.git" \
             "refs/remotes/origin/${BRANCH}:refs/heads/${BRANCH}" --tags
