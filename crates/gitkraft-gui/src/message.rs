@@ -172,7 +172,9 @@ pub enum Message {
     /// User clicked "Commit".
     CreateCommit,
     /// The AI provider for drafts was picked.
-    AiProviderPicked(gitkraft_hub::ai::Provider),
+    AiPresetPicked(gitkraft_hub::ai::Preset),
+    /// Open the page where the selected provider's key is made.
+    AiGetKey,
     /// Look for the models that are available (keys, local servers).
     AiDiscover,
     /// What was found.

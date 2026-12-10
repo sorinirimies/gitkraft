@@ -85,6 +85,189 @@ impl Provider {
     }
 }
 
+/// A ready-made endpoint: who it is, which dialect it speaks, where the key comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Preset {
+    /// Short name; also the keyring entry (`ai.<id>`) and what `ai-key` takes.
+    pub id: &'static str,
+    /// Shown in pickers.
+    pub label: &'static str,
+    /// The API dialect.
+    pub provider: Provider,
+    /// Endpoint without a trailing slash.
+    pub base_url: &'static str,
+    /// Model used until another is picked.
+    pub model: &'static str,
+    /// Environment variable that may hold the key; empty for a local server.
+    pub key_env: &'static str,
+    /// Page where the key is made; empty for a local server.
+    pub key_url: &'static str,
+}
+
+impl Preset {
+    /// Every endpoint offered. Local servers need no key.
+    pub const ALL: [Self; 11] = [
+        Self {
+            id: "anthropic",
+            label: "Anthropic",
+            provider: Provider::Anthropic,
+            base_url: "https://api.anthropic.com",
+            model: "claude-sonnet-4-5",
+            key_env: "ANTHROPIC_API_KEY",
+            key_url: "https://console.anthropic.com/settings/keys",
+        },
+        Self {
+            id: "openai",
+            label: "OpenAI",
+            provider: Provider::OpenAi,
+            base_url: "https://api.openai.com/v1",
+            model: "gpt-4o-mini",
+            key_env: "OPENAI_API_KEY",
+            key_url: "https://platform.openai.com/api-keys",
+        },
+        Self {
+            id: "openrouter",
+            label: "OpenRouter",
+            provider: Provider::OpenAi,
+            base_url: "https://openrouter.ai/api/v1",
+            model: "anthropic/claude-sonnet-4.5",
+            key_env: "OPENROUTER_API_KEY",
+            key_url: "https://openrouter.ai/keys",
+        },
+        Self {
+            id: "groq",
+            label: "Groq",
+            provider: Provider::OpenAi,
+            base_url: "https://api.groq.com/openai/v1",
+            model: "llama-3.3-70b-versatile",
+            key_env: "GROQ_API_KEY",
+            key_url: "https://console.groq.com/keys",
+        },
+        Self {
+            id: "mistral",
+            label: "Mistral",
+            provider: Provider::OpenAi,
+            base_url: "https://api.mistral.ai/v1",
+            model: "mistral-large-latest",
+            key_env: "MISTRAL_API_KEY",
+            key_url: "https://console.mistral.ai/api-keys",
+        },
+        Self {
+            id: "deepseek",
+            label: "DeepSeek",
+            provider: Provider::OpenAi,
+            base_url: "https://api.deepseek.com/v1",
+            model: "deepseek-chat",
+            key_env: "DEEPSEEK_API_KEY",
+            key_url: "https://platform.deepseek.com/api_keys",
+        },
+        Self {
+            id: "gemini",
+            label: "Google Gemini",
+            provider: Provider::OpenAi,
+            base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+            model: "gemini-2.5-flash",
+            key_env: "GEMINI_API_KEY",
+            key_url: "https://aistudio.google.com/apikey",
+        },
+        Self {
+            id: "github",
+            label: "GitHub Models",
+            provider: Provider::OpenAi,
+            base_url: "https://models.github.ai/inference",
+            model: "openai/gpt-4o-mini",
+            key_env: "GITHUB_TOKEN",
+            key_url: "https://github.com/settings/personal-access-tokens/new",
+        },
+        Self {
+            id: "ollama",
+            label: "Ollama (this machine)",
+            provider: Provider::OpenAi,
+            base_url: "http://localhost:11434/v1",
+            model: "llama3.2",
+            key_env: "",
+            key_url: "",
+        },
+        Self {
+            id: "lmstudio",
+            label: "LM Studio (this machine)",
+            provider: Provider::OpenAi,
+            base_url: "http://localhost:1234/v1",
+            model: "",
+            key_env: "",
+            key_url: "",
+        },
+        Self {
+            id: "vllm",
+            label: "vLLM / llama.cpp (this machine)",
+            provider: Provider::OpenAi,
+            base_url: "http://localhost:8000/v1",
+            model: "",
+            key_env: "",
+            key_url: "",
+        },
+    ];
+
+    /// The preset with this id (or a dialect name: `claude`, `local`...).
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        let s = s.trim().to_ascii_lowercase();
+        Self::ALL.iter().copied().find(|p| p.id == s).or_else(|| {
+            Provider::parse(&s).and_then(|d| Self::ALL.iter().copied().find(|p| p.provider == d))
+        })
+    }
+
+    /// The preset serving `base_url`.
+    #[must_use]
+    pub fn of_url(base_url: &str) -> Option<Self> {
+        let u = base_url.trim_end_matches('/');
+        Self::ALL.iter().copied().find(|p| p.base_url == u)
+    }
+
+    /// Whether it runs on this machine and needs no key.
+    #[must_use]
+    pub fn is_local(&self) -> bool {
+        self.key_url.is_empty()
+    }
+
+    fn keyring_host(&self) -> String {
+        format!("ai.{}", self.id)
+    }
+
+    /// Stores `key` in the keyring for this endpoint.
+    ///
+    /// # Errors
+    /// The keyring refuses.
+    pub fn save_key(&self, key: &str) -> Result<(), String> {
+        use gitkraft_platforms::credentials::SecretStore;
+        gitkraft_platforms::credentials::SystemKeyring
+            .set(&self.keyring_host(), &Secret::new(key.trim()))
+    }
+
+    #[cfg(test)]
+    fn save_key_with(&self, store: &impl SecretStore, key: &str) {
+        store
+            .set(&self.keyring_host(), &Secret::new(key.trim()))
+            .expect("set");
+    }
+
+    /// The `choice` this preset stands for.
+    #[must_use]
+    pub fn choice(&self) -> AiChoice {
+        AiChoice {
+            provider: Some(self.provider.name().to_string()),
+            model: (!self.model.is_empty()).then(|| self.model.to_string()),
+            base_url: Some(self.base_url.to_string()),
+        }
+    }
+}
+
+impl std::fmt::Display for Preset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label)
+    }
+}
+
 /// The model picked in a front-end, kept in `ai-model.toml` in the config folder. What is set
 /// here wins over `GITKRAFT_AI_*`, so a GUI started from a launcher (no shell environment) still
 /// uses it.
@@ -257,15 +440,21 @@ impl AiConfig {
         env: &impl Fn(&str) -> Option<String>,
         store: &impl SecretStore,
     ) -> Result<Option<Secret>, AiError> {
-        let from_env = self
-            .provider
-            .env_names()
+        let preset = Preset::of_url(&self.base_url);
+        let mut names = vec!["GITKRAFT_AI_KEY"];
+        match preset {
+            Some(p) if !p.key_env.is_empty() => names.push(p.key_env),
+            Some(_) => {}
+            None => names.push(self.provider.env_names()[1]),
+        }
+        let from_env = names
             .iter()
             .find_map(|n| env(n).filter(|v| !v.trim().is_empty()));
         if let Some(k) = from_env {
             return Ok(Some(Secret::new(k.trim())));
         }
-        if let Some(k) = store.get(&self.provider.keyring_host()) {
+        let host = preset.map_or_else(|| self.provider.keyring_host(), |p| p.keyring_host());
+        if let Some(k) = store.get(&host) {
             return Ok(Some(k));
         }
         if self.is_local() {
@@ -273,9 +462,11 @@ impl AiConfig {
         }
         Err(AiError::NoKey(format!(
             "no API key for {}: set {} or run `gitkraft-tui ai-key {}`",
-            self.provider.name(),
-            self.provider.env_names()[1],
-            self.provider.name()
+            preset.map_or(self.provider.name(), |p| p.id),
+            preset
+                .filter(|p| !p.key_env.is_empty())
+                .map_or(self.provider.env_names()[1], |p| p.key_env),
+            preset.map_or(self.provider.name(), |p| p.id)
         )))
     }
 }
@@ -861,29 +1052,19 @@ pub async fn discover(client: DynClient) -> Vec<Found> {
     let configured = AiChoice::load().apply(AiConfig::from_env(&env));
     let keyring = gitkraft_platforms::credentials::SystemKeyring;
     let mut targets: Vec<(Provider, String, String, Option<Secret>)> = Vec::new();
-    for p in Provider::ALL {
-        let base = match p {
-            Provider::Anthropic => "https://api.anthropic.com",
-            Provider::OpenAi => "https://api.openai.com/v1",
-        };
+    for p in Preset::ALL {
         let cfg = AiConfig {
-            provider: p,
+            provider: p.provider,
             model: String::new(),
-            base_url: base.into(),
+            base_url: p.base_url.into(),
         };
-        if let Ok(Some(k)) = cfg.key(&env, &keyring) {
-            let label = match p {
-                Provider::Anthropic => "Anthropic",
-                Provider::OpenAi => "OpenAI",
-            };
-            targets.push((p, base.into(), label.into(), Some(k)));
+        // A cloud endpoint is asked only when there is a key; a local one always.
+        match cfg.key(&env, &keyring) {
+            Ok(k) if k.is_some() || p.is_local() => {
+                targets.push((p.provider, p.base_url.into(), p.label.into(), k));
+            }
+            _ => {}
         }
-    }
-    for (base, label) in [
-        ("http://localhost:11434/v1", "Ollama (this machine)"),
-        ("http://localhost:1234/v1", "LM Studio (this machine)"),
-    ] {
-        targets.push((Provider::OpenAi, base.into(), label.into(), None));
     }
     if !targets.iter().any(|t| t.1 == configured.base_url) {
         let key = configured.key(&env, &keyring).ok().flatten();
@@ -1302,5 +1483,34 @@ mod tests {
         );
         assert_eq!(failed_job(&jobs, None).map(|j| j.id), Some(2));
         assert_eq!(failed_job(&jobs[..1], None).map(|j| j.id), None);
+    }
+
+    #[test]
+    fn each_preset_has_its_own_key_and_local_ones_need_none() {
+        let store = MemoryStore::default();
+        let groq = Preset::parse("groq").expect("preset");
+        let cfg = AiConfig {
+            provider: groq.provider,
+            model: String::new(),
+            base_url: groq.base_url.into(),
+        };
+        let none = |_: &str| None;
+        assert!(cfg.key(&none, &store).is_err());
+        groq.save_key_with(&store, " k1 ");
+        assert_eq!(
+            cfg.key(&none, &store).expect("ok").expect("k").expose(),
+            "k1"
+        );
+        let env = |n: &str| (n == "GROQ_API_KEY").then(|| "fromenv".to_string());
+        assert_eq!(
+            cfg.key(&env, &store).expect("ok").expect("k").expose(),
+            "fromenv"
+        );
+        let ollama = Preset::parse("ollama").expect("preset");
+        assert!(ollama.is_local());
+        assert_eq!(
+            Preset::of_url("https://api.groq.com/openai/v1/"),
+            Some(groq)
+        );
     }
 }

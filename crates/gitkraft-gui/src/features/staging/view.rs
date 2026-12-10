@@ -334,8 +334,12 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
             .style(theme::toolbar_button),
         can_draft.then_some(Message::DraftCommitMessage),
     );
-    let provider = state_provider(&state.ai_choice);
-    let model_default = provider.models()[0];
+    let preset = crate::features::commits::update::current_preset(&state.ai_choice);
+    let model_default = if preset.model.is_empty() {
+        "model name"
+    } else {
+        preset.model
+    };
     let found: Vec<FoundModel> = state
         .ai_found
         .iter()
@@ -379,7 +383,7 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
         if none_found {
             Element::from(
                 text(
-                    "No models found. GitKraft needs its own key: paste it below and Save key \
+                    "No models found. Pick a provider, use Get key, paste it and Save key \
                      (pi and Copilot logins are not shared), or start Ollama / LM Studio.",
                 )
                 .size(10)
@@ -390,9 +394,9 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
         },
         row![
             pick_list(
-                gitkraft_hub::ai::Provider::ALL,
-                Some(provider),
-                Message::AiProviderPicked
+                gitkraft_hub::ai::Preset::ALL,
+                Some(preset),
+                Message::AiPresetPicked
             )
             .text_size(11)
             .width(Length::Shrink),
@@ -412,6 +416,10 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
                 .on_submit(Message::AiSaveKey)
                 .size(11)
                 .width(Length::Fill),
+            button(text("Get key").size(11))
+                .padding([2, 8])
+                .style(theme::toolbar_button)
+                .on_press_maybe((!preset.is_local()).then_some(Message::AiGetKey)),
             button(text("Save key").size(11))
                 .padding([2, 8])
                 .style(theme::toolbar_button)
@@ -490,13 +498,4 @@ impl std::fmt::Display for FoundModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} · {}", self.model, self.label)
     }
-}
-
-/// The provider in the saved choice (Anthropic when none).
-fn state_provider(choice: &gitkraft_hub::ai::AiChoice) -> gitkraft_hub::ai::Provider {
-    choice
-        .provider
-        .as_deref()
-        .and_then(gitkraft_hub::ai::Provider::parse)
-        .unwrap_or(gitkraft_hub::ai::Provider::Anthropic)
 }

@@ -153,12 +153,25 @@ pub(crate) fn update(state: &mut GitKraft, message: Message) -> Task<Message> {
 
         Message::CommitMessageChanged(msg) => set_field!(state, commit_message, msg),
 
-        Message::AiProviderPicked(p) => {
-            state.ai_choice.provider = Some(p.name().to_string());
-            // A new provider has other models: go back to its default.
-            state.ai_choice.model = None;
-            state.ai_choice.base_url = None;
+        Message::AiPresetPicked(p) => {
+            // A new provider has other models: start from its default.
+            state.ai_choice = p.choice();
             save_ai_choice(state);
+            Task::none()
+        }
+        Message::AiGetKey => {
+            let p = current_preset(&state.ai_choice);
+            let tab = state.active_tab_mut();
+            if p.is_local() {
+                tab.status_message = Some(format!("{} runs here: no key needed", p.label));
+            } else if let Err(e) = gitkraft_hub::browser::open(p.key_url) {
+                tab.error_message = Some(format!("Could not open {}: {e}", p.key_url));
+            } else {
+                tab.status_message = Some(format!(
+                    "Make a {} key in the browser, paste it here and Save key",
+                    p.label
+                ));
+            }
             Task::none()
         }
         Message::AiDiscover => {
@@ -208,12 +221,7 @@ pub(crate) fn update(state: &mut GitKraft, message: Message) -> Task<Message> {
         }
         Message::AiSaveKey => {
             let key = std::mem::take(&mut state.ai_key_input);
-            let provider = state
-                .ai_choice
-                .provider
-                .as_deref()
-                .and_then(gitkraft_hub::ai::Provider::parse)
-                .unwrap_or(gitkraft_hub::ai::Provider::Anthropic);
+            let provider = current_preset(&state.ai_choice);
             let tab = state.active_tab_mut();
             match provider.save_key(&key) {
                 Ok(()) => {
@@ -442,4 +450,15 @@ fn save_ai_choice(state: &mut GitKraft) {
     if let Err(e) = state.ai_choice.save() {
         state.active_tab_mut().error_message = Some(format!("Could not save the AI model: {e}"));
     }
+}
+
+/// The preset the saved choice points at (by endpoint, else by dialect).
+pub(crate) fn current_preset(choice: &gitkraft_hub::ai::AiChoice) -> gitkraft_hub::ai::Preset {
+    use gitkraft_hub::ai::Preset;
+    choice
+        .base_url
+        .as_deref()
+        .and_then(Preset::of_url)
+        .or_else(|| choice.provider.as_deref().and_then(Preset::parse))
+        .unwrap_or(Preset::ALL[0])
 }

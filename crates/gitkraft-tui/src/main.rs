@@ -87,27 +87,20 @@ fn run_command(cmd: Cmd) -> anyhow::Result<()> {
 
 /// Reads a key from stdin and files it in the keyring.
 fn ai_key(provider: &str) -> anyhow::Result<String> {
-    use gitkraft_platforms::credentials::{SecretStore, SystemKeyring};
-    let p = gitkraft_hub::ai::Provider::parse(provider)
-        .ok_or_else(|| anyhow::anyhow!("provider must be anthropic or openai"))?;
+    let p = gitkraft_hub::ai::Preset::parse(provider).ok_or_else(|| {
+        let ids: Vec<_> = gitkraft_hub::ai::Preset::ALL.iter().map(|p| p.id).collect();
+        anyhow::anyhow!("provider must be one of: {}", ids.join(", "))
+    })?;
     let mut key = String::new();
     std::io::stdin().read_line(&mut key)?;
     let key = key.trim();
     if key.is_empty() {
-        anyhow::bail!(
-            "no key on stdin: `pbpaste | gitkraft-tui ai-key {}`",
-            p.name()
-        );
+        anyhow::bail!("no key on stdin: `pbpaste | gitkraft-tui ai-key {}`", p.id);
     }
-    SystemKeyring
-        .set(
-            &format!("ai.{}", p.name()),
-            &gitkraft_platforms::Secret::new(key),
-        )
-        .map_err(|e| anyhow::anyhow!(e))?;
+    p.save_key(key).map_err(|e| anyhow::anyhow!(e))?;
     Ok(format!(
         "stored the {} key in the system keyring\n",
-        p.name()
+        p.label
     ))
 }
 
