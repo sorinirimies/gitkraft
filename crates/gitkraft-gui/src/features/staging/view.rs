@@ -336,7 +336,45 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
     );
     let provider = state_provider(&state.ai_choice);
     let model_default = provider.models()[0];
+    let found: Vec<FoundModel> = state
+        .ai_found
+        .iter()
+        .flatten()
+        .flat_map(|f| {
+            f.models.iter().map(|m| FoundModel {
+                provider: f.provider,
+                base_url: f.base_url.clone(),
+                label: f.label.clone(),
+                model: m.clone(),
+            })
+        })
+        .collect();
+    let selected = found
+        .iter()
+        .find(|c| state.ai_choice.model.as_deref() == Some(c.model.as_str()))
+        .cloned();
+    let find_row = row![
+        button(
+            text(if state.ai_discovering {
+                "Looking…"
+            } else {
+                "Find models"
+            })
+            .size(11)
+        )
+        .padding([2, 8])
+        .style(theme::toolbar_button)
+        .on_press_maybe((!state.ai_discovering).then_some(Message::AiDiscover)),
+        pick_list(found, selected, |c: FoundModel| Message::AiModelPicked(
+            c.provider, c.base_url, c.model
+        ))
+        .placeholder("Available models")
+        .text_size(11)
+        .width(Length::Fill),
+    ]
+    .spacing(4);
     let ai_row = column![
+        find_row,
         row![
             pick_list(
                 gitkraft_hub::ai::Provider::ALL,
@@ -424,6 +462,21 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
     .height(Length::Fill);
 
     view_utils::surface_panel(content, Length::FillPortion(2))
+}
+
+/// One model on offer, shown as "model · where".
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FoundModel {
+    provider: gitkraft_hub::ai::Provider,
+    base_url: String,
+    label: String,
+    model: String,
+}
+
+impl std::fmt::Display for FoundModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} · {}", self.model, self.label)
+    }
 }
 
 /// The provider in the saved choice (Anthropic when none).

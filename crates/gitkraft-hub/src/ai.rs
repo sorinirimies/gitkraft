@@ -771,6 +771,150 @@ pub fn remote_default() -> Result<Remote, AiError> {
     remote_from_env(DynClient::new(http))
 }
 
+/// Where models were found: a provider and endpoint that answered, and what it offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// The API dialect.
+    pub provider: Provider,
+    /// Endpoint to use.
+    pub base_url: String,
+    /// Shown to the user: "Anthropic", "Ollama (this machine)"...
+    pub label: String,
+    /// Model names the endpoint listed.
+    pub models: Vec<String>,
+}
+
+/// The model names in a list answer (`data[].id`, or Ollama's `models[].name`).
+#[must_use]
+pub fn models_of(v: &Value) -> Vec<String> {
+    let mut out: Vec<String> = v["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["id"].as_str())
+        .chain(
+            v["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|m| m["name"].as_str()),
+        )
+        .map(str::to_string)
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Asks one endpoint which models it has.
+///
+/// # Errors
+/// The endpoint does not answer or refuses the key.
+pub async fn list_models(
+    client: &DynClient,
+    provider: Provider,
+    base_url: &str,
+    key: Option<&Secret>,
+) -> Result<Vec<String>, AiError> {
+    let base = base_url.trim_end_matches('/');
+    let (url, mut headers) = match provider {
+        Provider::Anthropic => (
+            format!("{base}/v1/models?limit=100"),
+            vec![("anthropic-version".to_string(), "2023-06-01".to_string())],
+        ),
+        Provider::OpenAi => (format!("{base}/models"), Vec::new()),
+    };
+    if let Some(k) = key {
+        headers.push(match provider {
+            Provider::Anthropic => ("x-api-key".into(), k.expose().into()),
+            Provider::OpenAi => ("authorization".into(), format!("Bearer {}", k.expose())),
+        });
+    }
+    let res = client
+        .send(Request {
+            method: Method::Get,
+            url,
+            headers,
+            body: None,
+        })
+        .await
+        .map_err(|e| AiError::Transport(e.to_string()))?;
+    if !(200..300).contains(&res.status) {
+        return Err(AiError::Provider(
+            res.status,
+            res.text().chars().take(120).collect(),
+        ));
+    }
+    let models = models_of(&serde_json::from_slice(&res.body).unwrap_or(Value::Null));
+    if models.is_empty() {
+        Err(AiError::Transport("no models listed".into()))
+    } else {
+        Ok(models)
+    }
+}
+
+/// Looks for what is available: Anthropic and OpenAI when a key is set (environment or keyring),
+/// the configured endpoint, and local servers (Ollama, LM Studio) on their usual ports. Whatever
+/// does not answer is left out. Reads the keyring: call it off the UI thread.
+pub async fn discover(client: DynClient) -> Vec<Found> {
+    let env = |n: &str| std::env::var(n).ok();
+    let configured = AiChoice::load().apply(AiConfig::from_env(&env));
+    let keyring = gitkraft_platforms::credentials::SystemKeyring;
+    let mut targets: Vec<(Provider, String, String, Option<Secret>)> = Vec::new();
+    for p in Provider::ALL {
+        let base = match p {
+            Provider::Anthropic => "https://api.anthropic.com",
+            Provider::OpenAi => "https://api.openai.com/v1",
+        };
+        let cfg = AiConfig {
+            provider: p,
+            model: String::new(),
+            base_url: base.into(),
+        };
+        if let Ok(Some(k)) = cfg.key(&env, &keyring) {
+            let label = match p {
+                Provider::Anthropic => "Anthropic",
+                Provider::OpenAi => "OpenAI",
+            };
+            targets.push((p, base.into(), label.into(), Some(k)));
+        }
+    }
+    for (base, label) in [
+        ("http://localhost:11434/v1", "Ollama (this machine)"),
+        ("http://localhost:1234/v1", "LM Studio (this machine)"),
+    ] {
+        targets.push((Provider::OpenAi, base.into(), label.into(), None));
+    }
+    if !targets.iter().any(|t| t.1 == configured.base_url) {
+        let key = configured.key(&env, &keyring).ok().flatten();
+        targets.push((
+            configured.provider,
+            configured.base_url.clone(),
+            configured.base_url.clone(),
+            key,
+        ));
+    }
+    let calls = targets.into_iter().map(|(provider, base_url, label, key)| {
+        let client = client.clone();
+        async move {
+            let models = list_models(&client, provider, &base_url, key.as_ref())
+                .await
+                .ok()?;
+            Some(Found {
+                provider,
+                base_url,
+                label,
+                models,
+            })
+        }
+    });
+    futures::future::join_all(calls)
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
 /// Reads the log of `job` and gathers what the model is told about its failure.
 ///
 /// # Errors
@@ -1003,6 +1147,17 @@ mod tests {
             b["messages"][2]["tool_calls"][0]["function"]["name"],
             "list_files"
         );
+    }
+
+    #[test]
+    fn model_lists_are_read_from_openai_anthropic_and_ollama_shapes() {
+        let v = json!({"data": [{"id": "b"}, {"id": "a"}, {"id": "a"}]});
+        assert_eq!(models_of(&v), ["a", "b"]);
+        assert_eq!(
+            models_of(&json!({"models": [{"name": "llama3:8b"}]})),
+            ["llama3:8b"]
+        );
+        assert!(models_of(&json!({"error": "x"})).is_empty());
     }
 
     #[test]

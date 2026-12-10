@@ -161,6 +161,42 @@ pub(crate) fn update(state: &mut GitKraft, message: Message) -> Task<Message> {
             save_ai_choice(state);
             Task::none()
         }
+        Message::AiDiscover => {
+            if state.ai_discovering {
+                return Task::none();
+            }
+            state.ai_discovering = true;
+            Task::perform(
+                async {
+                    let Ok(http) = gitkraft_platforms::ReqwestClient::new() else {
+                        return Vec::new();
+                    };
+                    let client = gitkraft_platforms::DynClient::new(http);
+                    tokio::task::spawn_blocking(move || {
+                        futures::executor::block_on(gitkraft_hub::ai::discover(client))
+                    })
+                    .await
+                    .unwrap_or_default()
+                },
+                Message::AiDiscovered,
+            )
+        }
+        Message::AiDiscovered(found) => {
+            state.ai_discovering = false;
+            if found.is_empty() {
+                state.active_tab_mut().status_message =
+                    Some("No models found: set an API key or start Ollama / LM Studio".into());
+            }
+            state.ai_found = Some(found.clone());
+            Task::none()
+        }
+        Message::AiModelPicked(p, base, model) => {
+            state.ai_choice.provider = Some(p.name().to_string());
+            state.ai_choice.base_url = Some(base.clone());
+            state.ai_choice.model = Some(model.clone());
+            save_ai_choice(state);
+            Task::none()
+        }
         Message::AiModelInput(m) => {
             state.ai_choice.model = (!m.trim().is_empty()).then(|| m.clone());
             save_ai_choice(state);

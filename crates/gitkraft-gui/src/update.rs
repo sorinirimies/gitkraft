@@ -266,6 +266,9 @@ impl GitKraft {
             | Message::CreateCommit
             | Message::DraftCommitMessage
             | Message::AiProviderPicked(_)
+            | Message::AiDiscover
+            | Message::AiDiscovered(_)
+            | Message::AiModelPicked(..)
             | Message::AiModelInput(_)
             | Message::AiKeyInput(_)
             | Message::AiSaveKey

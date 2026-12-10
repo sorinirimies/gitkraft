@@ -510,6 +510,10 @@ pub struct GitKraft {
     pub ai_choice: gitkraft_hub::ai::AiChoice,
     /// The API key being typed (never kept after it is saved).
     pub ai_key_input: String,
+    /// Models found on this machine and for the keys set; `None` until looked for.
+    pub ai_found: Option<Vec<gitkraft_hub::ai::Found>>,
+    /// A look for models is running.
+    pub ai_discovering: bool,
     // ── Tabs ──────────────────────────────────────────────────────────────
     /// All open repository tabs.
     pub tabs: Vec<RepoTab>,
@@ -696,6 +700,8 @@ impl GitKraft {
         Self {
             ai_choice: gitkraft_hub::ai::AiChoice::load(),
             ai_key_input: String::new(),
+            ai_found: None,
+            ai_discovering: false,
             tabs: vec![RepoTab::new_empty()],
             active_tab: 0,
 

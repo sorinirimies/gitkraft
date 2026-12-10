@@ -159,6 +159,12 @@ pub enum Message {
     CreateCommit,
     /// The AI provider for drafts was picked.
     AiProviderPicked(gitkraft_hub::ai::Provider),
+    /// Look for the models that are available (keys, local servers).
+    AiDiscover,
+    /// What was found.
+    AiDiscovered(Vec<gitkraft_hub::ai::Found>),
+    /// One found model was picked: provider, endpoint, model.
+    AiModelPicked(gitkraft_hub::ai::Provider, String, String),
     /// The AI model box changed.
     AiModelInput(String),
     /// The AI key box changed.
