@@ -48,6 +48,9 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         app.rects.editor = area;
         features::editor::view::render(app, frame, area);
     }
+    if app.screen == AppScreen::Main {
+        features::sheet::view::render(app, frame);
+    }
     features::mouse::render_menu(app, frame);
     app.menu.tick(std::time::Instant::now());
     features::menu::view::render(app, frame, std::time::Instant::now());

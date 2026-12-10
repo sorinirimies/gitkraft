@@ -75,6 +75,9 @@ table.blame td{padding:0 8px;vertical-align:top;white-space:nowrap}table.blame t
 input.filter{width:100%;margin:4px 0 8px;padding:8px 12px}
 table.list tr.item.sel td{background:var(--sel)}table.list tr.item.sel td:first-child{box-shadow:inset 3px 0 var(--accent)}
 table.list a.title{font-weight:600}
+.gk-chip{position:fixed;right:12px;bottom:10px;z-index:30;background:transparent;border:0;color:var(--muted,#888);font-size:12px;cursor:pointer;padding:2px 6px}.gk-chip:hover{color:var(--fg)}
+.gk-sheet{position:fixed;right:12px;bottom:36px;z-index:40;width:340px;height:300px;display:flex;flex-direction:column;gap:6px;padding:10px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r,8px);box-shadow:0 8px 28px #0006;transition:height .15s}.gk-sheet[hidden]{display:none}.gk-sheet.tall{height:calc(100vh - 56px)}
+.gk-sh-head{display:flex;gap:6px;align-items:center}.gk-sh-head .meta{margin-left:auto}.gk-sh-list{overflow:auto;flex:1}.gk-row{padding:2px 4px;font-size:13px}.gk-row.remote{display:none;color:var(--muted,#888)}.gk-sheet.tall .gk-row.remote{display:block}.gk-row .mark{color:var(--ok,#4c4)}button.link{background:none;border:0;padding:0;color:inherit;cursor:pointer;text-align:left}button.link:hover{text-decoration:underline}
 .form{display:grid;gap:12px;max-width:820px}.form label{display:grid;gap:4px;color:var(--text2);font-size:13px}
 .form input[type=text],.form select{width:100%;padding:8px 10px}.form textarea{min-height:220px;font-family:var(--dodai-font-mono,ui-monospace,monospace)}
 .form .row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -383,6 +386,11 @@ function rtSave(b){
   act({action:'agent',op:{edit:edit}});
 }
 document.addEventListener('DOMContentLoaded',()=>document.querySelectorAll('select[data-v]').forEach(s=>{s.value=s.dataset.v;}));
+function gkFilter(i){const q=i.value.trim().toLowerCase();let n=i.closest('.bar');while(n=n.nextElementSibling){if(n.matches('table.gk-filter'))n.querySelectorAll('tr[data-q]').forEach(r=>{r.hidden=!!q&&!r.dataset.q.includes(q);});}}
+function gkSheet(){const s=document.getElementById('gk-sheet');s.hidden=!s.hidden;if(!s.hidden){const q=document.getElementById('gk-sq');q.value='';gkSheetFilter();q.focus();}}
+function gkExpand(){const s=document.getElementById('gk-sheet');s.classList.toggle('tall');document.getElementById('gk-mode').textContent=s.classList.contains('tall')?'Local + remote':'Local';}
+function gkSheetFilter(){const q=document.getElementById('gk-sq').value.trim().toLowerCase();document.querySelectorAll('#gk-sheet .gk-row').forEach(r=>{r.style.display=(q&&!r.dataset.q.includes(q))?'none':'';});}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){const s=document.getElementById('gk-sheet');if(s&&!s.hidden)s.hidden=true;}});
 function actBtn(b){
   const p=JSON.parse(b.dataset.act);
   const field=b.dataset.field||'body';

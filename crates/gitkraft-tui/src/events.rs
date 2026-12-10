@@ -54,6 +54,12 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
+    // The branch sheet owns the keyboard while it is open.
+    if app.sheet_open {
+        features::sheet::events::handle_key(app, key);
+        return;
+    }
+
     // The settings menu owns the keyboard while it is open.
     if app.menu.is_open() {
         features::menu::events::handle_key(app, key);
@@ -185,6 +191,30 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
                 KeyCode::Char('[') => {
                     app.prev_tab();
                 }
+                KeyCode::Char('B') => {
+                    features::sheet::events::open(app);
+                }
+                KeyCode::Char('/')
+                    if matches!(app.active_pane, ActivePane::Branches | ActivePane::Stash) =>
+                {
+                    let (purpose, current, what) = if app.active_pane == ActivePane::Branches {
+                        (
+                            InputPurpose::BranchFilter,
+                            app.branch_filter.clone(),
+                            "branches",
+                        )
+                    } else {
+                        (
+                            InputPurpose::StashFilter,
+                            app.stash_filter.clone(),
+                            "stashes",
+                        )
+                    };
+                    app.input_mode = InputMode::Input;
+                    app.input_purpose = purpose;
+                    app.input_buffer = current;
+                    app.tab_mut().status_message = Some(format!("Filter {what}:"));
+                }
                 KeyCode::Char('/') => {
                     app.input_mode = InputMode::Input;
                     app.input_purpose = InputPurpose::SearchQuery;
@@ -214,15 +244,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
 
                 // Arrow up/down: navigate within the active pane
                 KeyCode::Up => match app.active_pane {
-                    ActivePane::Branches => {
-                        let tab = app.tab_mut();
-                        if !tab.branches.is_empty() {
-                            let len = tab.branches.len();
-                            let i = tab.branch_list_state.selected().unwrap_or(0);
-                            let new = gitkraft_core::wrap_prev(i, len);
-                            tab.branch_list_state.select(Some(new));
-                        }
-                    }
+                    ActivePane::Branches => app.step_branch(-1),
                     ActivePane::Stash => {
                         features::stash::events::handle_key(app, key);
                     }
@@ -260,15 +282,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
                     }
                 },
                 KeyCode::Down => match app.active_pane {
-                    ActivePane::Branches => {
-                        let tab = app.tab_mut();
-                        if !tab.branches.is_empty() {
-                            let len = tab.branches.len();
-                            let i = tab.branch_list_state.selected().unwrap_or(0);
-                            let new = gitkraft_core::wrap_next(i, len);
-                            tab.branch_list_state.select(Some(new));
-                        }
-                    }
+                    ActivePane::Branches => app.step_branch(1),
                     ActivePane::Stash => {
                         features::stash::events::handle_key(app, key);
                     }
@@ -339,20 +353,36 @@ fn handle_input_key(app: &mut App, key: KeyEvent) {
     match key.code {
         KeyCode::Char(c) => {
             app.input_buffer.push(c);
+            apply_live_filter(app);
         }
         KeyCode::Backspace => {
             app.input_buffer.pop();
+            apply_live_filter(app);
         }
         KeyCode::Enter => {
             submit_input(app);
         }
         KeyCode::Esc => {
             // Cancel input
+            match app.input_purpose {
+                InputPurpose::BranchFilter => app.branch_filter.clear(),
+                InputPurpose::StashFilter => app.stash_filter.clear(),
+                _ => {}
+            }
             app.input_buffer.clear();
             app.input_mode = InputMode::Normal;
             app.input_purpose = InputPurpose::None;
             app.tab_mut().status_message = Some("Input cancelled".into());
         }
+        _ => {}
+    }
+}
+
+/// A filter box shows its matches as you type.
+fn apply_live_filter(app: &mut App) {
+    match app.input_purpose {
+        InputPurpose::BranchFilter => app.branch_filter = app.input_buffer.clone(),
+        InputPurpose::StashFilter => app.stash_filter = app.input_buffer.clone(),
         _ => {}
     }
 }
@@ -364,6 +394,10 @@ fn submit_input(app: &mut App) {
     app.input_purpose = InputPurpose::None;
 
     match purpose {
+        // The filter stays; Esc in the pane clears it.
+        InputPurpose::BranchFilter | InputPurpose::StashFilter => {
+            app.input_buffer.clear();
+        }
         InputPurpose::CommitMessage => {
             app.create_commit();
         }
@@ -551,9 +585,26 @@ mod tests {
     fn slash_enters_search_mode() {
         let mut app = App::new();
         app.screen = AppScreen::Main;
+        app.active_pane = ActivePane::CommitLog;
         handle_key(&mut app, key(KeyCode::Char('/')));
         assert_eq!(app.input_mode, InputMode::Input);
         assert_eq!(app.input_purpose, InputPurpose::SearchQuery);
+    }
+
+    #[test]
+    fn slash_in_the_branch_and_stash_panes_filters_them() {
+        let mut app = App::new();
+        app.screen = AppScreen::Main;
+        app.active_pane = ActivePane::Branches;
+        handle_key(&mut app, key(KeyCode::Char('/')));
+        assert_eq!(app.input_purpose, InputPurpose::BranchFilter);
+        handle_key(&mut app, key(KeyCode::Char('x')));
+        assert_eq!(app.branch_filter, "x");
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert!(app.branch_filter.is_empty());
+        app.active_pane = ActivePane::Stash;
+        handle_key(&mut app, key(KeyCode::Char('/')));
+        assert_eq!(app.input_purpose, InputPurpose::StashFilter);
     }
 
     #[test]

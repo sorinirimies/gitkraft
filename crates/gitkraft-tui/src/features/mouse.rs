@@ -203,19 +203,16 @@ fn focus_and_select(app: &mut App, x: u16, y: u16) -> Option<usize> {
     let r = app.rects;
     match pane {
         ActivePane::Branches => {
-            let t = app.tab();
-            let i = row_at(
-                r.branches,
-                t.branch_list_state.offset(),
-                y,
-                t.branches.len(),
-            )?;
+            let vis = app.visible_branches();
+            let row = row_at(r.branches, app.branch_view_state.offset(), y, vis.len())?;
+            let i = vis[row];
             app.tab_mut().branch_list_state.select(Some(i));
             Some(i)
         }
         ActivePane::Stash => {
-            let t = app.tab();
-            let i = row_at(r.stash, t.stash_list_state.offset(), y, t.stashes.len())?;
+            let vis = app.visible_stashes();
+            let row = row_at(r.stash, app.stash_view_state.offset(), y, vis.len())?;
+            let i = vis[row];
             app.tab_mut().stash_list_state.select(Some(i));
             Some(i)
         }

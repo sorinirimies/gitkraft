@@ -16,13 +16,18 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         theme.border_inactive
     };
 
+    let filter = if app.stash_filter.is_empty() {
+        String::new()
+    } else {
+        format!("/{} ", app.stash_filter)
+    };
     let title = if is_active && !app.tab().stashes.is_empty() {
         format!(
             " Stashes ({}) [Enter=pop  d=drop] ",
             app.tab().stashes.len()
         )
     } else {
-        format!(" Stashes ({}) ", app.tab().stashes.len())
+        format!(" Stashes ({}) {filter}", app.tab().stashes.len())
     };
 
     let block = Block::default()
@@ -41,10 +46,18 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         return;
     }
 
-    let items: Vec<ListItem> = app
-        .tab()
-        .stashes
+    let visible = app.visible_stashes();
+    if visible.is_empty() {
+        let items = vec![ListItem::new(Line::from(Span::styled(
+            "  No stash matches",
+            Style::default().fg(theme.text_muted),
+        )))];
+        frame.render_widget(List::new(items).block(block), area);
+        return;
+    }
+    let items: Vec<ListItem> = visible
         .iter()
+        .map(|&i| &app.tab().stashes[i])
         .map(|entry| {
             let truncated_msg = entry.short_message(40);
 
@@ -74,5 +87,8 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         )
         .highlight_symbol("▶ ");
 
-    frame.render_stateful_widget(list, area, &mut app.tab_mut().stash_list_state);
+    let sel = app.tab().stash_list_state.selected();
+    app.stash_view_state
+        .select(sel.and_then(|s| visible.iter().position(|&v| v == s)));
+    frame.render_stateful_widget(list, area, &mut app.stash_view_state);
 }

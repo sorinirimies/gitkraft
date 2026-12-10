@@ -9,6 +9,7 @@ pub mod mouse;
 pub mod options;
 pub mod remotes;
 pub mod repo;
+pub mod sheet;
 pub mod skeleton;
 pub mod staging;
 pub mod stash;

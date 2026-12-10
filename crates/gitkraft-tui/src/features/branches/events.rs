@@ -6,34 +6,8 @@ use crate::app::{App, InputMode, InputPurpose};
 pub fn handle_key(app: &mut App, key: KeyEvent) {
     match key.code {
         // Navigation
-        KeyCode::Char('j') if !app.tab().branches.is_empty() => {
-            let tab = app.tab_mut();
-            let i = match tab.branch_list_state.selected() {
-                Some(i) => {
-                    if i >= tab.branches.len() - 1 {
-                        0
-                    } else {
-                        i + 1
-                    }
-                }
-                None => 0,
-            };
-            tab.branch_list_state.select(Some(i));
-        }
-        KeyCode::Char('k') if !app.tab().branches.is_empty() => {
-            let tab = app.tab_mut();
-            let i = match tab.branch_list_state.selected() {
-                Some(i) => {
-                    if i == 0 {
-                        tab.branches.len() - 1
-                    } else {
-                        i - 1
-                    }
-                }
-                None => 0,
-            };
-            tab.branch_list_state.select(Some(i));
-        }
+        KeyCode::Char('j') => app.step_branch(1),
+        KeyCode::Char('k') => app.step_branch(-1),
 
         // Checkout selected branch
         KeyCode::Enter => {
@@ -75,7 +49,11 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
 
         // Deselect
         KeyCode::Esc => {
-            app.tab_mut().branch_list_state.select(None);
+            if app.branch_filter.is_empty() {
+                app.tab_mut().branch_list_state.select(None);
+            } else {
+                app.branch_filter.clear();
+            }
         }
 
         _ => {}

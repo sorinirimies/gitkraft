@@ -18,8 +18,13 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         theme.border_inactive
     };
 
+    let title = if app.branch_filter.is_empty() {
+        " Branches ".to_string()
+    } else {
+        format!(" Branches /{} ", app.branch_filter)
+    };
     let block = Block::default()
-        .title(" Branches ")
+        .title(title)
         .borders(Borders::ALL)
         .border_style(Style::default().fg(border_color))
         .style(Style::default().bg(theme.bg));
@@ -34,10 +39,18 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         return;
     }
 
-    let items: Vec<ListItem> = app
-        .tab()
-        .branches
+    let visible = app.visible_branches();
+    if visible.is_empty() {
+        let items = vec![ListItem::new(Line::from(Span::styled(
+            "  No branch matches",
+            Style::default().fg(theme.text_muted),
+        )))];
+        frame.render_widget(List::new(items).block(block), area);
+        return;
+    }
+    let items: Vec<ListItem> = visible
         .iter()
+        .map(|&i| &app.tab().branches[i])
         .map(|branch| {
             let (prefix, style) = if branch.is_head {
                 (
@@ -96,5 +109,8 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         )
         .highlight_symbol("▶ ");
 
-    frame.render_stateful_widget(list, area, &mut app.tab_mut().branch_list_state);
+    let sel = app.tab().branch_list_state.selected();
+    app.branch_view_state
+        .select(sel.and_then(|s| visible.iter().position(|&v| v == s)));
+    frame.render_stateful_widget(list, area, &mut app.branch_view_state);
 }

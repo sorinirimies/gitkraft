@@ -38,6 +38,15 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         gitkraft_core::APP_NAME,
         gitkraft_core::version_label()
     );
+    // The current branch sits left of the version; `B` opens the branch sheet.
+    let branch_text = app
+        .tab()
+        .repo_info
+        .as_ref()
+        .and_then(|i| i.head_branch.clone())
+        .map(|b| format!(" \u{e0a0} {b} [B] "))
+        .unwrap_or_default();
+    let version_text = format!("{branch_text}{version_text}");
     let version_width = version_text.chars().count() as u16;
     let (right, version_area) = if body.width > version_width + 10 {
         let split = Layout::default()
@@ -94,6 +103,8 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
             InputPurpose::CommitActionInput1 => "Input",
             InputPurpose::CommitActionInput2 => "Input (2)",
             InputPurpose::RenameBranch => "Rename branch",
+            InputPurpose::BranchFilter => "Filter branches",
+            InputPurpose::StashFilter => "Filter stashes",
             InputPurpose::None => "Input",
         };
         spans.push(Span::styled(

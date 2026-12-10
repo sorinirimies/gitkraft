@@ -215,6 +215,8 @@ struct Page {
     new_branch: String,
     local_branches: Vec<BranchRow>,
     remote_branches: Vec<RemoteBranchRow>,
+    /// Branch sheet rows: name, is current, is remote, checkout action.
+    sheet: Vec<(String, bool, bool, String)>,
     stash_save: String,
     stashes: Vec<StashRow>,
     remotes: Vec<RemoteRow>,
@@ -487,6 +489,24 @@ async fn load(session: &Session, params: &GitParams) -> Page {
             });
         }
     }
+    let sheet: Vec<(String, bool, bool, String)> = snap
+        .branches
+        .iter()
+        .map(|b| {
+            let remote = b.is_remote();
+            let op = if remote {
+                "checkout_remote"
+            } else {
+                "checkout"
+            };
+            (
+                b.name.clone(),
+                b.is_head,
+                remote,
+                act(r, serde_json::json!({"op": op, "name": b.name})),
+            )
+        })
+        .collect();
     let new_branch = act(r, serde_json::json!({"op": "new_branch"}));
 
     // Stashes
@@ -588,6 +608,7 @@ async fn load(session: &Session, params: &GitParams) -> Page {
         new_branch,
         local_branches,
         remote_branches,
+        sheet,
         stash_save,
         stashes,
         remotes,
@@ -640,6 +661,7 @@ async fn repository(cx: &Cx) -> Result<impl View> {
         new_branch,
         local_branches,
         remote_branches,
+        sheet,
         stash_save,
         stashes,
         remotes,
@@ -702,6 +724,22 @@ async fn repository(cx: &Cx) -> Result<impl View> {
                             </tr>
                         }
                     </table>
+                </div>
+            }
+            if !sheet.is_empty() {
+                <button id="gk-chip" class="gk-chip" onclick="gkSheet()" title="Branches"><span>"\u{e0a0}"</span>" "(head.clone())</button>
+                <div id="gk-sheet" class="gk-sheet" hidden="hidden">
+                    <div class="gk-sh-head"><b>"Branches"</b><span class="meta" id="gk-mode">"Local"</span>
+                        <button onclick="gkExpand()" title="Expand: also remote branches">"↕"</button>
+                        <button onclick="gkSheet()" title="Close">"✕"</button></div>
+                    <input type="search" id="gk-sq" placeholder="Search branches" aria-label="Search branches" oninput="gkSheetFilter()">
+                    <div class="gk-sh-list">
+                        for (name, cur, remote, action) in sheet {
+                            <div class=(if remote { "gk-row remote" } else { "gk-row" }) data-q=(name.to_lowercase()) data-remote=(if remote { "1" } else { "" })>
+                                if cur { <span class="mark">"●"</span>" "(name.clone()) } else { <button class="link" data-act=(action) onclick="actBtn(this)">(name.clone())</button> }
+                            </div>
+                        }
+                    </div>
                 </div>
             }
             if is_history {
@@ -790,10 +828,11 @@ async fn repository(cx: &Cx) -> Result<impl View> {
                     for (class, text) in f_diff { <div class=(class)>(text)</div> }
                 </div>
             } else if is_branches {
-                <div class="bar"><button class="primary" data-act=(new_branch) data-ask="Name of the new branch" data-field="name" onclick="actBtn(this)">"New branch"</button></div>
-                <table>
+                <div class="bar"><button class="primary" data-act=(new_branch) data-ask="Name of the new branch" data-field="name" onclick="actBtn(this)">"New branch"</button>
+                <input type="search" placeholder="Search branches" aria-label="Search branches" oninput="gkFilter(this)"></div>
+                <table class="gk-filter">
                     for b in local_branches {
-                        <tr>
+                        <tr data-q=(b.name.to_lowercase())>
                             <td class="mark">(if b.head { "●" } else { "" })</td>
                             <td>(b.name)</td>
                             <td class="meta">(b.sync)</td>
@@ -810,9 +849,9 @@ async fn repository(cx: &Cx) -> Result<impl View> {
                     }
                 </table>
                 <h2>"Remote branches"</h2>
-                <table>
+                <table class="gk-filter">
                     for b in remote_branches {
-                        <tr>
+                        <tr data-q=(b.name.to_lowercase())>
                             <td class="meta">(b.name)</td>
                             <td>
                                 <button data-act=(b.checkout) onclick="actBtn(this)">"Check out"</button>
@@ -824,9 +863,10 @@ async fn repository(cx: &Cx) -> Result<impl View> {
             } else if is_stash {
                 <div class="bar"><button class="primary" data-act=(stash_save) onclick="actBtn(this)">"Stash changes"</button></div>
                 if stashes.is_empty() { <div class="panel">"No stashes."</div> }
-                <table>
+                <div class="bar"><input type="search" placeholder="Search stashes" aria-label="Search stashes" oninput="gkFilter(this)"></div>
+                <table class="gk-filter">
                     for s in stashes {
-                        <tr>
+                        <tr data-q=(s.label.to_lowercase())>
                             <td>(s.label)</td>
                             <td>
                                 <button data-act=(s.pop) onclick="actBtn(this)">"Pop"</button>

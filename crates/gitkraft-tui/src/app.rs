@@ -86,6 +86,29 @@ macro_rules! selected_idx {
     }};
 }
 
+/// Whether `name` matches the search `query` (case-insensitive substring; empty matches all).
+#[must_use]
+pub fn text_matches(name: &str, query: &str) -> bool {
+    let q = query.trim();
+    q.is_empty() || name.to_lowercase().contains(&q.to_lowercase())
+}
+
+/// The entry of `visible` that is `delta` rows from `sel` (wrapping); the first when `sel` is
+/// not visible. `None` when nothing is visible.
+fn step_in(visible: &[usize], sel: Option<usize>, delta: isize, wrap: bool) -> Option<usize> {
+    if visible.is_empty() {
+        return None;
+    }
+    let pos = sel.and_then(|s| visible.iter().position(|&v| v == s));
+    let n = visible.len() as isize;
+    let p = match pos {
+        Some(p) if wrap => (p as isize + delta).rem_euclid(n) as usize,
+        Some(p) => (p as isize + delta).clamp(0, n - 1) as usize,
+        None => 0,
+    };
+    Some(visible[p])
+}
+
 /// Return early with a status message when the list has no selection.
 ///
 /// Unlike [`selected_idx!`] this does NOT check bounds — it only handles the
@@ -208,6 +231,10 @@ pub enum InputPurpose {
     CommitActionInput2,
     /// Renaming an existing branch — stores the original name in `rename_branch_target`.
     RenameBranch,
+    /// Live filter over the sidebar branches.
+    BranchFilter,
+    /// Live filter over the sidebar stashes.
+    StashFilter,
 }
 
 /// Which sub-list within the staging pane has focus.
@@ -441,6 +468,23 @@ pub struct App {
 
     pub input_buffer: String,
 
+    /// Sidebar branch filter (case-insensitive substring).
+    pub branch_filter: String,
+    /// Sidebar stash filter.
+    pub stash_filter: String,
+    /// What the branch list showed last: the list state over visible rows only.
+    pub branch_view_state: ListState,
+    /// Same for stashes.
+    pub stash_view_state: ListState,
+    /// The branch sheet (bottom right) is open.
+    pub sheet_open: bool,
+    /// The sheet shows remote branches too and is tall.
+    pub sheet_expanded: bool,
+    /// Search text in the sheet.
+    pub sheet_query: String,
+    /// Selected row of the sheet's visible list.
+    pub sheet_selected: usize,
+
     /// Whether the theme selection panel is visible.
     pub show_theme_panel: bool,
     /// Whether the options panel is visible.
@@ -549,6 +593,14 @@ impl App {
             bg_tx,
 
             input_buffer: String::new(),
+            branch_filter: String::new(),
+            stash_filter: String::new(),
+            branch_view_state: ListState::default(),
+            stash_view_state: ListState::default(),
+            sheet_open: false,
+            sheet_expanded: false,
+            sheet_query: String::new(),
+            sheet_selected: 0,
 
             show_theme_panel: false,
             show_options_panel: false,
@@ -1364,6 +1416,49 @@ impl App {
     }
 
     // ── Branches ─────────────────────────────────────────────────────────
+
+    /// Indices into the branch list that match the sidebar filter.
+    #[must_use]
+    pub fn visible_branches(&self) -> Vec<usize> {
+        self.tab()
+            .branches
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| text_matches(&b.name, &self.branch_filter))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Indices into the stash list that match the sidebar filter.
+    #[must_use]
+    pub fn visible_stashes(&self) -> Vec<usize> {
+        self.tab()
+            .stashes
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                text_matches(&s.message, &self.stash_filter)
+                    || text_matches(&format!("stash@{{{}}}", s.index), &self.stash_filter)
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Moves the branch selection `delta` rows through the visible ones, wrapping.
+    pub fn step_branch(&mut self, delta: isize) {
+        let vis = self.visible_branches();
+        let sel = self.tab().branch_list_state.selected();
+        let next = step_in(&vis, sel, delta, true);
+        self.tab_mut().branch_list_state.select(next);
+    }
+
+    /// Moves the stash selection `delta` rows through the visible ones.
+    pub fn step_stash(&mut self, delta: isize) {
+        let vis = self.visible_stashes();
+        let sel = self.tab().stash_list_state.selected();
+        let next = step_in(&vis, sel, delta, false);
+        self.tab_mut().stash_list_state.select(next);
+    }
 
     pub fn checkout_selected_branch(&mut self) {
         let idx = selected_idx!(self, branch_list_state, branches, "No branch selected");

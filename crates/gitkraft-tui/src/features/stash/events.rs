@@ -5,29 +5,8 @@ use crate::app::App;
 /// Handle keys when the Stash pane is active.
 pub fn handle_key(app: &mut App, key: KeyEvent) {
     match key.code {
-        // Navigate down
-        KeyCode::Char('j') | KeyCode::Down => {
-            if app.tab().stashes.is_empty() {
-                return;
-            }
-            let len = app.tab().stashes.len();
-            let i = match app.tab().stash_list_state.selected() {
-                Some(i) => (i + 1).min(len - 1),
-                None => 0,
-            };
-            app.tab_mut().stash_list_state.select(Some(i));
-        }
-        // Navigate up
-        KeyCode::Char('k') | KeyCode::Up => {
-            if app.tab().stashes.is_empty() {
-                return;
-            }
-            let i = match app.tab().stash_list_state.selected() {
-                Some(i) => i.saturating_sub(1),
-                None => 0,
-            };
-            app.tab_mut().stash_list_state.select(Some(i));
-        }
+        KeyCode::Char('j') | KeyCode::Down => app.step_stash(1),
+        KeyCode::Char('k') | KeyCode::Up => app.step_stash(-1),
         // Pop selected stash (apply + drop)
         KeyCode::Enter | KeyCode::Char('p') => {
             app.stash_pop_selected();
@@ -42,7 +21,11 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         }
         // Deselect
         KeyCode::Esc => {
-            app.tab_mut().stash_list_state.select(None);
+            if app.stash_filter.is_empty() {
+                app.tab_mut().stash_list_state.select(None);
+            } else {
+                app.stash_filter.clear();
+            }
         }
         _ => {}
     }
