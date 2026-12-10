@@ -373,8 +373,21 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
         .width(Length::Fill),
     ]
     .spacing(4);
+    let none_found = state.ai_found.as_ref().is_some_and(Vec::is_empty);
     let ai_row = column![
         find_row,
+        if none_found {
+            Element::from(
+                text(
+                    "No models found. GitKraft needs its own key: paste it below and Save key \
+                     (pi and Copilot logins are not shared), or start Ollama / LM Studio.",
+                )
+                .size(10)
+                .color(c.muted),
+            )
+        } else {
+            Space::new().height(0).into()
+        },
         row![
             pick_list(
                 gitkraft_hub::ai::Provider::ALL,
