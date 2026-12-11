@@ -380,7 +380,16 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
     let none_found = state.ai_found.as_ref().is_some_and(Vec::is_empty);
     let ai_row = column![
         find_row,
-        if none_found {
+        if let Some(d) = &state.ai_device {
+            Element::from(
+                text(format!(
+                    "Enter {} at {} (copied). Waiting for you to approve…",
+                    d.user_code, d.verification_uri
+                ))
+                .size(11)
+                .color(c.accent),
+            )
+        } else if none_found {
             Element::from(
                 text(
                     "No models found. Pick a provider, use Get key, paste it and Save key \
@@ -416,10 +425,21 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
                 .on_submit(Message::AiSaveKey)
                 .size(11)
                 .width(Length::Fill),
-            button(text("Get key").size(11))
-                .padding([2, 8])
-                .style(theme::toolbar_button)
-                .on_press_maybe((!preset.is_local()).then_some(Message::AiGetKey)),
+            button(
+                text(if preset.is_login() {
+                    "Sign in"
+                } else {
+                    "Get key"
+                })
+                .size(11)
+            )
+            .padding([2, 8])
+            .style(theme::toolbar_button)
+            .on_press_maybe(if preset.is_login() {
+                state.ai_device.is_none().then_some(Message::AiSignIn)
+            } else {
+                preset.needs_key_page().then_some(Message::AiGetKey)
+            }),
             button(text("Save key").size(11))
                 .padding([2, 8])
                 .style(theme::toolbar_button)

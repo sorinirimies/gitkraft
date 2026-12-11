@@ -179,6 +179,12 @@ pub enum Message {
     AiDiscover,
     /// What was found.
     AiDiscovered(Vec<gitkraft_hub::ai::Found>),
+    /// Start the GitHub Copilot sign-in.
+    AiSignIn,
+    /// GitHub gave a device code to approve (or refused).
+    AiDeviceCode(Result<gitkraft_hub::copilot::Device, String>),
+    /// The sign-in ended: the GitHub token, or why not.
+    AiSignedIn(Result<String, String>),
     /// One found model was picked: provider, endpoint, model.
     AiModelPicked(gitkraft_hub::ai::Provider, String, String),
     /// The AI model box changed.

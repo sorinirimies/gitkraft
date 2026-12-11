@@ -15,6 +15,7 @@ pub mod checkout;
 pub mod clone;
 pub mod commit_ai;
 pub mod community;
+pub mod copilot;
 pub mod demo;
 pub mod dispatch;
 pub mod fuzzy;

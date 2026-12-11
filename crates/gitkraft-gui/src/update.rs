@@ -269,6 +269,9 @@ impl GitKraft {
             | Message::AiGetKey
             | Message::AiDiscover
             | Message::AiDiscovered(_)
+            | Message::AiSignIn
+            | Message::AiDeviceCode(_)
+            | Message::AiSignedIn(_)
             | Message::AiModelPicked(..)
             | Message::AiModelInput(_)
             | Message::AiKeyInput(_)

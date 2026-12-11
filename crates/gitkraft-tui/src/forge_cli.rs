@@ -96,9 +96,11 @@ pub enum Cmd {
     },
     /// Store an AI API key in the system keyring (read from stdin, never from an argument).
     AiKey {
-        /// anthropic or openai.
+        /// A provider id: anthropic, openai, openrouter, groq, mistral, deepseek, gemini, github, ollama...
         provider: String,
     },
+    /// Sign in to GitHub Copilot with a device code (opens github.com, no key to paste).
+    AiLogin,
     /// Draft a commit message for what is staged, in the project's style (`.gitkraft/ai.toml`).
     CommitMessage {
         /// Print the redacted prompt instead of sending it.

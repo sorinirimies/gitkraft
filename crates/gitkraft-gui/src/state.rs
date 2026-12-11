@@ -525,6 +525,8 @@ pub struct GitKraft {
     pub ai_found: Option<Vec<gitkraft_hub::ai::Found>>,
     /// A look for models is running.
     pub ai_discovering: bool,
+    /// A Copilot sign-in waiting for the user to approve the code on github.com.
+    pub ai_device: Option<gitkraft_hub::copilot::Device>,
     // ── Tabs ──────────────────────────────────────────────────────────────
     /// All open repository tabs.
     pub tabs: Vec<RepoTab>,
@@ -718,6 +720,7 @@ impl GitKraft {
             ai_key_input: String::new(),
             ai_found: None,
             ai_discovering: false,
+            ai_device: None,
             tabs: vec![RepoTab::new_empty()],
             active_tab: 0,
 

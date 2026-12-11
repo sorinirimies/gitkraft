@@ -159,6 +159,71 @@ pub(crate) fn update(state: &mut GitKraft, message: Message) -> Task<Message> {
             save_ai_choice(state);
             Task::none()
         }
+        Message::AiSignIn => {
+            state.active_tab_mut().status_message =
+                Some("Asking GitHub for a sign-in code…".into());
+            Task::perform(
+                async {
+                    let http =
+                        gitkraft_platforms::ReqwestClient::new().map_err(|e| e.to_string())?;
+                    gitkraft_hub::copilot::start(&gitkraft_platforms::DynClient::new(http)).await
+                },
+                Message::AiDeviceCode,
+            )
+        }
+        Message::AiDeviceCode(Err(e)) => {
+            state.active_tab_mut().error_message = Some(format!("Sign-in failed: {e}"));
+            Task::none()
+        }
+        Message::AiDeviceCode(Ok(device)) => {
+            let _ = gitkraft_hub::browser::open(&device.verification_uri);
+            state.active_tab_mut().status_message = Some(format!(
+                "Enter {} on {} (code copied)",
+                device.user_code, device.verification_uri
+            ));
+            let copy = iced::clipboard::write::<Message>(device.user_code.clone());
+            let wait = device.clone();
+            state.ai_device = Some(device);
+            let poll = Task::perform(
+                async move {
+                    let http =
+                        gitkraft_platforms::ReqwestClient::new().map_err(|e| e.to_string())?;
+                    let client = gitkraft_platforms::DynClient::new(http);
+                    let mut every = wait.interval;
+                    let deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(wait.expires_in);
+                    while std::time::Instant::now() < deadline {
+                        tokio::time::sleep(std::time::Duration::from_secs(every)).await;
+                        match gitkraft_hub::copilot::poll(&client, &wait.device_code).await? {
+                            gitkraft_hub::copilot::Poll::Pending => {}
+                            gitkraft_hub::copilot::Poll::SlowDown(n) => every = n.max(every + 5),
+                            gitkraft_hub::copilot::Poll::Done(t) => return Ok(t),
+                        }
+                    }
+                    Err("the code expired: sign in again".to_string())
+                },
+                Message::AiSignedIn,
+            );
+            Task::batch([copy, poll])
+        }
+        Message::AiSignedIn(result) => {
+            state.ai_device = None;
+            let copilot = gitkraft_hub::ai::Preset::parse("copilot");
+            let tab = state.active_tab_mut();
+            match (result, copilot) {
+                (Ok(token), Some(p)) => match p.save_key(&token) {
+                    Ok(()) => {
+                        tab.error_message = None;
+                        tab.status_message = Some("Signed in to GitHub Copilot".into());
+                        return Task::done(Message::AiDiscover);
+                    }
+                    Err(e) => tab.error_message = Some(format!("Could not save the sign-in: {e}")),
+                },
+                (Err(e), _) => tab.error_message = Some(format!("Sign-in failed: {e}")),
+                _ => {}
+            }
+            Task::none()
+        }
         Message::AiGetKey => {
             let p = current_preset(&state.ai_choice);
             let tab = state.active_tab_mut();

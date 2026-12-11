@@ -106,7 +106,7 @@ pub struct Preset {
 
 impl Preset {
     /// Every endpoint offered. Local servers need no key.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self {
             id: "anthropic",
             label: "Anthropic",
@@ -180,6 +180,15 @@ impl Preset {
             key_url: "https://github.com/settings/personal-access-tokens/new",
         },
         Self {
+            id: "copilot",
+            label: "GitHub Copilot (sign in)",
+            provider: Provider::OpenAi,
+            base_url: "https://api.individual.githubcopilot.com",
+            model: "gpt-4o",
+            key_env: "",
+            key_url: "https://github.com/login/device",
+        },
+        Self {
             id: "ollama",
             label: "Ollama (this machine)",
             provider: Provider::OpenAi,
@@ -221,13 +230,28 @@ impl Preset {
     #[must_use]
     pub fn of_url(base_url: &str) -> Option<Self> {
         let u = base_url.trim_end_matches('/');
+        if crate::copilot::is_copilot_url(u) {
+            return Self::parse("copilot");
+        }
         Self::ALL.iter().copied().find(|p| p.base_url == u)
+    }
+
+    /// Whether you sign in on the web instead of pasting a key (the secret kept is a login token).
+    #[must_use]
+    pub fn is_login(&self) -> bool {
+        self.id == "copilot"
     }
 
     /// Whether it runs on this machine and needs no key.
     #[must_use]
     pub fn is_local(&self) -> bool {
         self.key_url.is_empty()
+    }
+
+    /// Whether a key is made on a web page (not a local server, not a sign-in).
+    #[must_use]
+    pub fn needs_key_page(&self) -> bool {
+        !self.is_local() && !self.is_login()
     }
 
     fn keyring_host(&self) -> String {
@@ -521,6 +545,9 @@ impl Remote {
             });
         }
         headers.push(("content-type".into(), "application/json".into()));
+        if crate::copilot::is_copilot_url(&url) {
+            headers.extend(crate::copilot::HEADERS.map(|(k, v)| (k.into(), v.into())));
+        }
         Request {
             method: Method::Post,
             url,
@@ -627,6 +654,9 @@ impl Remote {
             });
         }
         headers.push(("content-type".into(), "application/json".into()));
+        if crate::copilot::is_copilot_url(&url) {
+            headers.extend(crate::copilot::HEADERS.map(|(k, v)| (k.into(), v.into())));
+        }
         Request {
             method: Method::Post,
             url,
@@ -945,8 +975,19 @@ pub async fn explain_failure(llm: &impl Llm, ctx: &FailureContext) -> Result<Str
 /// No key for a provider that needs one.
 pub fn remote_from_env(client: DynClient) -> Result<Remote, AiError> {
     let env = |n: &str| std::env::var(n).ok();
-    let config = AiChoice::load().apply(AiConfig::from_env(&env));
-    let key = config.key(&env, &gitkraft_platforms::credentials::SystemKeyring)?;
+    let mut config = AiChoice::load().apply(AiConfig::from_env(&env));
+    let mut key = config.key(&env, &gitkraft_platforms::credentials::SystemKeyring)?;
+    if Preset::of_url(&config.base_url).is_some_and(|p| p.is_login()) {
+        // The saved secret is the GitHub sign-in: trade it for a Copilot token now.
+        let github = key.take().ok_or_else(|| {
+            AiError::NoKey("not signed in: use Sign in with GitHub Copilot".into())
+        })?;
+        let session =
+            futures::executor::block_on(crate::copilot::session(&client, github.expose()))
+                .map_err(AiError::Transport)?;
+        config.base_url = session.base_url;
+        key = Some(Secret::new(session.token));
+    }
     Ok(Remote::new(client, config, key))
 }
 
@@ -1021,6 +1062,9 @@ pub async fn list_models(
             Provider::OpenAi => ("authorization".into(), format!("Bearer {}", k.expose())),
         });
     }
+    if crate::copilot::is_copilot_url(&url) {
+        headers.extend(crate::copilot::HEADERS.map(|(k, v)| (k.into(), v.into())));
+    }
     let res = client
         .send(Request {
             method: Method::Get,
@@ -1060,6 +1104,16 @@ pub async fn discover(client: DynClient) -> Vec<Found> {
         };
         // A cloud endpoint is asked only when there is a key; a local one always.
         match cfg.key(&env, &keyring) {
+            Ok(Some(github)) if p.is_login() => {
+                if let Ok(s) = crate::copilot::session(&client, github.expose()).await {
+                    targets.push((
+                        p.provider,
+                        s.base_url,
+                        p.label.into(),
+                        Some(Secret::new(s.token)),
+                    ));
+                }
+            }
             Ok(k) if k.is_some() || p.is_local() => {
                 targets.push((p.provider, p.base_url.into(), p.label.into(), k));
             }
