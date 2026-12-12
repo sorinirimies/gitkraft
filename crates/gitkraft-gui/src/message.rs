@@ -189,6 +189,8 @@ pub enum Message {
     AiModelPicked(gitkraft_hub::ai::Provider, String, String),
     /// The AI model box changed.
     AiModelInput(String),
+    /// A model chosen from the provider's list: becomes its default.
+    AiDefaultModel(String),
     /// The AI key box changed.
     AiKeyInput(String),
     /// Store the typed key in the system keyring.

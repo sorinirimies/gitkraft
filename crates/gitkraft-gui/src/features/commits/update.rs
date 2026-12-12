@@ -155,7 +155,7 @@ pub(crate) fn update(state: &mut GitKraft, message: Message) -> Task<Message> {
 
         Message::AiPresetPicked(p) => {
             // A new provider has other models: start from its default.
-            state.ai_choice = p.choice();
+            state.ai_choice.pick_preset(&p);
             save_ai_choice(state);
             Task::none()
         }
@@ -271,12 +271,14 @@ pub(crate) fn update(state: &mut GitKraft, message: Message) -> Task<Message> {
         Message::AiModelPicked(p, base, model) => {
             state.ai_choice.provider = Some(p.name().to_string());
             state.ai_choice.base_url = Some(base.clone());
-            state.ai_choice.model = Some(model.clone());
+            let preset = current_preset(&state.ai_choice);
+            state.ai_choice.set_model(&preset, &model);
             save_ai_choice(state);
             Task::none()
         }
-        Message::AiModelInput(m) => {
-            state.ai_choice.model = (!m.trim().is_empty()).then(|| m.clone());
+        Message::AiModelInput(m) | Message::AiDefaultModel(m) => {
+            let preset = current_preset(&state.ai_choice);
+            state.ai_choice.set_model(&preset, &m);
             save_ai_choice(state);
             Task::none()
         }

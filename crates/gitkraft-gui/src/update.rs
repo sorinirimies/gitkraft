@@ -274,6 +274,7 @@ impl GitKraft {
             | Message::AiSignedIn(_)
             | Message::AiModelPicked(..)
             | Message::AiModelInput(_)
+            | Message::AiDefaultModel(_)
             | Message::AiKeyInput(_)
             | Message::AiSaveKey
             | Message::CommitDrafted(_)

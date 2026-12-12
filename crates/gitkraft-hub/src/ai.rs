@@ -282,6 +282,7 @@ impl Preset {
             provider: Some(self.provider.name().to_string()),
             model: (!self.model.is_empty()).then(|| self.model.to_string()),
             base_url: Some(self.base_url.to_string()),
+            defaults: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -306,9 +307,34 @@ pub struct AiChoice {
     /// Endpoint, for a local server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
+    /// The default model of each provider (by preset id), restored when it is picked again.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub defaults: std::collections::BTreeMap<String, String>,
 }
 
 impl AiChoice {
+    /// Makes `preset` the provider, with the model last chosen for it (else its own default).
+    pub fn pick_preset(&mut self, preset: &Preset) {
+        let defaults = std::mem::take(&mut self.defaults);
+        *self = preset.choice();
+        if let Some(m) = defaults.get(preset.id) {
+            self.model = Some(m.clone());
+        }
+        self.defaults = defaults;
+    }
+
+    /// Sets the model and remembers it as the default of `preset`.
+    pub fn set_model(&mut self, preset: &Preset, model: &str) {
+        let m = model.trim();
+        if m.is_empty() {
+            self.model = None;
+            self.defaults.remove(preset.id);
+        } else {
+            self.model = Some(m.to_string());
+            self.defaults.insert(preset.id.to_string(), m.to_string());
+        }
+    }
+
     fn path() -> Option<std::path::PathBuf> {
         crate::commit_ai::global_dir().map(|d| d.join("ai-model.toml"))
     }
@@ -1566,5 +1592,20 @@ mod tests {
             Preset::of_url("https://api.groq.com/openai/v1/"),
             Some(groq)
         );
+    }
+
+    #[test]
+    fn each_provider_remembers_its_default_model() {
+        let groq = Preset::parse("groq").expect("preset");
+        let ollama = Preset::parse("ollama").expect("preset");
+        let mut c = AiChoice::default();
+        c.pick_preset(&groq);
+        assert_eq!(c.model.as_deref(), Some(groq.model));
+        c.set_model(&groq, "llama-3.1-8b-instant");
+        c.pick_preset(&ollama);
+        assert_eq!(c.model.as_deref(), Some(ollama.model));
+        c.pick_preset(&groq);
+        assert_eq!(c.model.as_deref(), Some("llama-3.1-8b-instant"));
+        assert_eq!(c.base_url.as_deref(), Some(groq.base_url));
     }
 }

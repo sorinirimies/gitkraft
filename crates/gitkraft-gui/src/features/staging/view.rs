@@ -357,6 +357,30 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
         .iter()
         .find(|c| state.ai_choice.model.as_deref() == Some(c.model.as_str()))
         .cloned();
+    // The models offered for the current provider: what discovery found, else a built-in list.
+    let mut options: Vec<String> = state
+        .ai_found
+        .iter()
+        .flatten()
+        .filter(|f| gitkraft_hub::ai::Preset::of_url(&f.base_url) == Some(preset))
+        .flat_map(|f| f.models.clone())
+        .collect();
+    if options.is_empty() {
+        options = preset
+            .provider
+            .models()
+            .iter()
+            .map(|m| (*m).to_string())
+            .collect();
+        if !preset.model.is_empty() && !options.iter().any(|m| m == preset.model) {
+            options.insert(0, preset.model.to_string());
+        }
+    }
+    let current_model = state
+        .ai_choice
+        .model
+        .clone()
+        .or_else(|| (!preset.model.is_empty()).then(|| preset.model.to_string()));
     let find_row = row![
         button(
             text(if state.ai_discovering {
@@ -409,13 +433,17 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
             )
             .text_size(11)
             .width(Length::Shrink),
+            pick_list(options, current_model, Message::AiDefaultModel)
+                .placeholder("Default model")
+                .text_size(11)
+                .width(Length::FillPortion(2)),
             text_input(
                 model_default,
                 state.ai_choice.model.as_deref().unwrap_or("")
             )
             .on_input(Message::AiModelInput)
             .size(11)
-            .width(Length::Fill),
+            .width(Length::FillPortion(1)),
         ]
         .spacing(4),
         row![
