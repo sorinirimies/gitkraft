@@ -2,3 +2,6 @@
 df6d012dfaddc6f48ded1b8bbe02dae619bc3ddb:crates/gitkraft-hub/src/commit_ai.rs:generic-api-key:588
 52a6ba9a93381853ccfd1cd1887f2cb80de24573:crates/gitkraft-hub/src/ai.rs:aws-access-token:519
 52a6ba9a93381853ccfd1cd1887f2cb80de24573:crates/gitkraft-hub/src/ai.rs:aws-access-token:523
+
+# test fixture: "token=x" in a redaction test, not a secret
+101ff3498fd5527b432c056d70e49c9c4f924d31:crates/gitkraft-hub/src/agent.rs:generic-api-key:268
