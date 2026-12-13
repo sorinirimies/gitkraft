@@ -203,6 +203,7 @@ fn boot() -> (GitKraft, iced::Task<gitkraft_gui::Message>) {
             gitkraft_gui::window::setup(),
             restore_task,
             tray_task,
+            iced::Task::done(gitkraft_gui::Message::AiDiscover),
         ]),
     )
 }

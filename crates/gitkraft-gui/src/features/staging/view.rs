@@ -335,117 +335,99 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
         can_draft.then_some(Message::DraftCommitMessage),
     );
     let preset = crate::features::commits::update::current_preset(&state.ai_choice);
-    let model_default = if preset.model.is_empty() {
-        "model name"
-    } else {
-        preset.model
+    let ready_for = |p: &gitkraft_hub::ai::Preset| {
+        state
+            .ai_found
+            .iter()
+            .flatten()
+            .any(|f| gitkraft_hub::ai::Preset::of_url(&f.base_url) == Some(*p))
     };
-    let found: Vec<FoundModel> = state
-        .ai_found
+    let items: Vec<ProviderItem> = gitkraft_hub::ai::Preset::ALL
         .iter()
-        .flatten()
-        .flat_map(|f| {
-            f.models.iter().map(|m| FoundModel {
-                provider: f.provider,
-                base_url: f.base_url.clone(),
-                label: f.label.clone(),
-                model: m.clone(),
-            })
+        .map(|p| ProviderItem {
+            preset: *p,
+            ready: ready_for(p),
         })
         .collect();
-    let selected = found
-        .iter()
-        .find(|c| state.ai_choice.model.as_deref() == Some(c.model.as_str()))
-        .cloned();
-    // The models offered for the current provider: what discovery found, else a built-in list.
-    let mut options: Vec<String> = state
+    let current = ProviderItem {
+        preset,
+        ready: ready_for(&preset),
+    };
+    // Models are offered only for a provider that is set up.
+    let options: Vec<String> = state
         .ai_found
         .iter()
         .flatten()
         .filter(|f| gitkraft_hub::ai::Preset::of_url(&f.base_url) == Some(preset))
         .flat_map(|f| f.models.clone())
         .collect();
-    if options.is_empty() {
-        options = preset
-            .provider
-            .models()
-            .iter()
-            .map(|m| (*m).to_string())
-            .collect();
-        if !preset.model.is_empty() && !options.iter().any(|m| m == preset.model) {
-            options.insert(0, preset.model.to_string());
-        }
-    }
     let current_model = state
         .ai_choice
         .model
         .clone()
         .or_else(|| (!preset.model.is_empty()).then(|| preset.model.to_string()));
-    let find_row = row![
-        button(
-            text(if state.ai_discovering {
-                "Looking…"
-            } else {
-                "Find models"
-            })
-            .size(11)
-        )
-        .padding([2, 8])
-        .style(theme::toolbar_button)
-        .on_press_maybe((!state.ai_discovering).then_some(Message::AiDiscover)),
-        pick_list(found, selected, |c: FoundModel| Message::AiModelPicked(
-            c.provider, c.base_url, c.model
-        ))
-        .placeholder("Available models")
-        .text_size(11)
-        .width(Length::Fill),
-    ]
-    .spacing(4);
-    let none_found = state.ai_found.as_ref().is_some_and(Vec::is_empty);
+    let refresh = button(
+        text(if state.ai_discovering {
+            "Looking\u{2026}"
+        } else {
+            "Refresh"
+        })
+        .size(11),
+    )
+    .padding([2, 8])
+    .style(theme::toolbar_button)
+    .on_press_maybe((!state.ai_discovering).then_some(Message::AiDiscover));
+    let model_row: Element<'_, Message> = if current.ready {
+        row![
+            pick_list(options, current_model, Message::AiDefaultModel)
+                .placeholder("Default model")
+                .text_size(11)
+                .width(Length::FillPortion(2)),
+            text_input("or type a model", "")
+                .on_input(Message::AiModelInput)
+                .size(11)
+                .width(Length::FillPortion(1)),
+        ]
+        .spacing(4)
+        .into()
+    } else {
+        Space::new().height(0).into()
+    };
     let ai_row = column![
-        find_row,
+        row![
+            pick_list(items, Some(current), |i: ProviderItem| {
+                Message::AiPresetPicked(i.preset)
+            })
+            .text_size(11)
+            .width(Length::Fill),
+            refresh,
+        ]
+        .spacing(4),
         if let Some(d) = &state.ai_device {
             Element::from(
                 text(format!(
-                    "Enter {} at {} (copied). Waiting for you to approve…",
+                    "Enter {} at {} (copied). Waiting for you to approve\u{2026}",
                     d.user_code, d.verification_uri
                 ))
                 .size(11)
                 .color(c.accent),
             )
-        } else if none_found {
+        } else if !current.ready && state.ai_found.is_some() {
             Element::from(
-                text(
-                    "No models found. Pick a provider, use Get key, paste it and Save key \
-                     (pi and Copilot logins are not shared), or start Ollama / LM Studio.",
-                )
+                text(if preset.is_login() {
+                    "Not signed in: use Sign in."
+                } else if preset.is_local() {
+                    "Not running on this machine."
+                } else {
+                    "Not set up: use Get key, paste it, Save key."
+                })
                 .size(10)
                 .color(c.muted),
             )
         } else {
             Space::new().height(0).into()
         },
-        row![
-            pick_list(
-                gitkraft_hub::ai::Preset::ALL,
-                Some(preset),
-                Message::AiPresetPicked
-            )
-            .text_size(11)
-            .width(Length::Shrink),
-            pick_list(options, current_model, Message::AiDefaultModel)
-                .placeholder("Default model")
-                .text_size(11)
-                .width(Length::FillPortion(2)),
-            text_input(
-                model_default,
-                state.ai_choice.model.as_deref().unwrap_or("")
-            )
-            .on_input(Message::AiModelInput)
-            .size(11)
-            .width(Length::FillPortion(1)),
-        ]
-        .spacing(4),
+        model_row,
         row![
             text_input("API key (stored in the keyring)", &state.ai_key_input)
                 .secure(true)
@@ -533,17 +515,20 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
     view_utils::surface_panel(content, Length::FillPortion(2))
 }
 
-/// One model on offer, shown as "model · where".
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct FoundModel {
-    provider: gitkraft_hub::ai::Provider,
-    base_url: String,
-    label: String,
-    model: String,
+/// A provider in the list; ticked when it is set up (a key, a sign-in or a local server found).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ProviderItem {
+    preset: gitkraft_hub::ai::Preset,
+    ready: bool,
 }
 
-impl std::fmt::Display for FoundModel {
+impl std::fmt::Display for ProviderItem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} · {}", self.model, self.label)
+        write!(
+            f,
+            "{} {}",
+            if self.ready { "\u{2713}" } else { "  " },
+            self.preset.label
+        )
     }
 }

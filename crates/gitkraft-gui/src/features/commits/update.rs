@@ -261,9 +261,15 @@ pub(crate) fn update(state: &mut GitKraft, message: Message) -> Task<Message> {
         }
         Message::AiDiscovered(found) => {
             state.ai_discovering = false;
-            if found.is_empty() {
-                state.active_tab_mut().status_message =
-                    Some("No models found: set an API key or start Ollama / LM Studio".into());
+            // Nothing chosen yet: start with the first provider that is set up.
+            if state.ai_choice.provider.is_none()
+                && state.ai_choice.base_url.is_none()
+                && let Some(p) = found
+                    .iter()
+                    .find_map(|f| gitkraft_hub::ai::Preset::of_url(&f.base_url))
+            {
+                state.ai_choice.pick_preset(&p);
+                save_ai_choice(state);
             }
             state.ai_found = Some(found.clone());
             Task::none()
@@ -294,6 +300,7 @@ pub(crate) fn update(state: &mut GitKraft, message: Message) -> Task<Message> {
                 Ok(()) => {
                     tab.error_message = None;
                     tab.status_message = Some(format!("{provider} key saved in the keyring"));
+                    return Task::done(Message::AiDiscover);
                 }
                 Err(e) => tab.error_message = Some(format!("Could not save the key: {e}")),
             }
