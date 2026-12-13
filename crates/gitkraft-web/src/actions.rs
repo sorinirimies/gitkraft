@@ -50,10 +50,119 @@ pub struct BatchComment {
     pub body: String,
 }
 
+/// Where a web sign-in stands (one at a time; the page shows it).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SignIn {
+    /// Nothing going on.
+    #[default]
+    Idle,
+    /// Waiting for the approval of `code` on `url`.
+    Waiting {
+        /// Who is being signed in to.
+        what: String,
+        /// The code to type.
+        code: String,
+        /// Where to type it.
+        url: String,
+    },
+    /// Signed in (what to tell).
+    Done(String),
+    /// It did not work (why).
+    Failed(String),
+}
+
+static SIGNIN: std::sync::Mutex<SignIn> = std::sync::Mutex::new(SignIn::Idle);
+
+/// The state of the sign-in.
+#[must_use]
+pub fn signin_status() -> SignIn {
+    SIGNIN.lock().map(|s| s.clone()).unwrap_or_default()
+}
+
+fn set_signin(s: SignIn) {
+    if let Ok(mut g) = SIGNIN.lock() {
+        *g = s;
+    }
+}
+
+/// Starts a device-code sign-in; the approval is awaited in the background.
+async fn start_signin(target: &str) -> Result<String, String> {
+    let http = gitkraft_platforms::ReqwestClient::new().map_err(|e| e.to_string())?;
+    match target {
+        "github" => {
+            let p = gitkraft_hub::signin::begin(&http, "github.com").await?;
+            let _ = gitkraft_hub::browser::open(&p.code.verification_uri);
+            set_signin(SignIn::Waiting {
+                what: "GitHub".into(),
+                code: p.code.user_code.clone(),
+                url: p.code.verification_uri.clone(),
+            });
+            let msg = format!("enter {} at {}", p.code.user_code, p.code.verification_uri);
+            tokio::spawn(async move {
+                match gitkraft_hub::signin::finish(&http, &p).await {
+                    Ok(login) => set_signin(SignIn::Done(format!(
+                        "Signed in to GitHub as {login}. Restart gitkraft-web to load the account."
+                    ))),
+                    Err(e) => set_signin(SignIn::Failed(e)),
+                }
+            });
+            Ok(msg)
+        }
+        "copilot" => {
+            use gitkraft_hub::copilot::{self, Poll};
+            let client = gitkraft_platforms::DynClient::new(http);
+            let d = copilot::start(&client).await?;
+            let _ = gitkraft_hub::browser::open(&d.verification_uri);
+            set_signin(SignIn::Waiting {
+                what: "GitHub Copilot".into(),
+                code: d.user_code.clone(),
+                url: d.verification_uri.clone(),
+            });
+            let msg = format!("enter {} at {}", d.user_code, d.verification_uri);
+            tokio::spawn(async move {
+                let mut every = d.interval;
+                let deadline =
+                    std::time::Instant::now() + std::time::Duration::from_secs(d.expires_in);
+                while std::time::Instant::now() < deadline {
+                    tokio::time::sleep(std::time::Duration::from_secs(every)).await;
+                    match copilot::poll(&client, &d.device_code).await {
+                        Ok(Poll::Pending) => {}
+                        Ok(Poll::SlowDown(n)) => every = n.max(every + 5),
+                        Ok(Poll::Done(t)) => {
+                            let saved = gitkraft_hub::ai::Preset::parse("copilot")
+                                .ok_or_else(|| "no copilot preset".to_string())
+                                .and_then(|p| p.save_key(&t));
+                            set_signin(match saved {
+                                Ok(()) => SignIn::Done("Signed in to GitHub Copilot.".into()),
+                                Err(e) => SignIn::Failed(e),
+                            });
+                            return;
+                        }
+                        Err(e) => return set_signin(SignIn::Failed(e)),
+                    }
+                }
+                set_signin(SignIn::Failed("the code expired: sign in again".into()));
+            });
+            Ok(msg)
+        }
+        other => Err(format!("cannot sign in to '{other}'")),
+    }
+}
+
 /// One action of the page.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum ActionRequest {
+    /// Choose what answers the AI drafts: a provider id (`groq`) or a harness (`pi`, `copilot`).
+    AiPick {
+        /// A provider id or a headless harness name.
+        who: String,
+    },
+    /// Sign in with a device code: `github` or `copilot`.
+    SignIn {
+        /// Who to sign in to.
+        target: String,
+    },
     /// Clone `spec` (`owner/name`, `host/owner/name` or a URL) into a new folder inside `into`
     /// (default: beside the first repository); the page then opens it.
     Clone {
@@ -460,6 +569,31 @@ pub async fn perform_to(
     session: &Session,
     req: ActionRequest,
 ) -> Result<(String, Option<String>), String> {
+    if let ActionRequest::AiPick { who } = &req {
+        if session.is_demo() {
+            return Err("the demo is read-only".into());
+        }
+        let mut choice = gitkraft_hub::ai::AiChoice::load();
+        if let Some(p) = gitkraft_hub::ai::Preset::ALL.iter().find(|p| p.id == who) {
+            choice.pick_preset(p);
+        } else if let Some(h) = gitkraft_hub::agent_watch::HarnessKind::parse(who)
+            .filter(|h| h.headless() && *h != gitkraft_hub::agent_watch::HarnessKind::Builtin)
+        {
+            choice.pick_harness(h.name(), None);
+        } else {
+            return Err(format!("unknown choice '{who}'"));
+        }
+        choice.save()?;
+        return Ok((format!("AI drafts now use {who}"), Some("/account".into())));
+    }
+    if let ActionRequest::SignIn { target } = &req {
+        if session.is_demo() {
+            return Err("the demo is read-only".into());
+        }
+        return start_signin(target)
+            .await
+            .map(|m| (m, Some("/account".into())));
+    }
     if let ActionRequest::Clone { spec, into } = req {
         if session.is_demo() {
             return Err("the demo is read-only".into());
@@ -939,6 +1073,8 @@ async fn perform_inner(session: &Session, req: ActionRequest) -> Result<String, 
         }
         ActionRequest::Git { .. }
         | ActionRequest::Clone { .. }
+        | ActionRequest::SignIn { .. }
+        | ActionRequest::AiPick { .. }
         | ActionRequest::NewIssue { .. }
         | ActionRequest::NewPr { .. } => {
             return Err("unexpected action".into());
@@ -974,7 +1110,7 @@ async fn perform_inner(session: &Session, req: ActionRequest) -> Result<String, 
             job_id,
         } => {
             let repo = repo_of(&repo)?;
-            let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
+            let llm = tokio::task::spawn_blocking(gitkraft_hub::assistant::assistant_default)
                 .await
                 .map_err(|e| e.to_string())?
                 .map_err(|e| e.to_string())?;
@@ -990,14 +1126,14 @@ async fn perform_inner(session: &Session, req: ActionRequest) -> Result<String, 
             let action = gitkraft_hub::review_ai::Action::parse(&what)
                 .ok_or("what must be summary, catch_up or review")?;
             session.ai_policy()?.check(&repo.host, action)?;
-            let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
+            let llm = tokio::task::spawn_blocking(gitkraft_hub::assistant::assistant_default)
                 .await
                 .map_err(|e| e.to_string())?
                 .map_err(|e| e.to_string())?;
             return pr_ai_with(session, &llm, &repo, number, action, since.as_deref()).await;
         }
         ActionRequest::Triage => {
-            let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
+            let llm = tokio::task::spawn_blocking(gitkraft_hub::assistant::assistant_default)
                 .await
                 .map_err(|e| e.to_string())?
                 .map_err(|e| e.to_string())?;

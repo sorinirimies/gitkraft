@@ -97,6 +97,14 @@ pub enum HubMessage {
     SelectRow(usize),
     /// Reload the active section.
     Refresh,
+    /// What can run a routine, found out.
+    AgentOptions(Vec<gitkraft_hub::assistant::Item>),
+    /// Sign in to a forge with a device code (host).
+    SignIn(String),
+    /// The forge gave a code to approve (or refused).
+    SignInCode(Result<gitkraft_hub::signin::Pending, String>),
+    /// The sign-in ended: the login, or why not.
+    SignedIn(Result<String, String>),
     /// Show the next remote's items (all → each forge → all).
     CycleScope,
     /// A section was loaded.
@@ -570,6 +578,12 @@ pub struct HubState {
     pub community: CommunityState,
     /// Status line text and success flag.
     pub notice: Option<(String, bool)>,
+    /// A forge sign-in waiting for the approval in the browser.
+    pub signin: Option<gitkraft_hub::signin::Pending>,
+    /// Who can run a routine, with what is set up marked (filled when the Agents view opens).
+    pub agent_options: Vec<gitkraft_hub::assistant::Item>,
+    /// What setup was given, to connect again after a sign-in.
+    pub reconnect: Option<(Vec<Vec<String>>, Vec<String>)>,
     /// Setup finished.
     pub ready: bool,
     /// Accounts found.
@@ -631,6 +645,9 @@ impl HubState {
             agent_new_kind: gitkraft_hub::agent_watch::Kind::Task,
             community: CommunityState::default(),
             notice: None,
+            signin: None,
+            agent_options: Vec::new(),
+            reconnect: None,
             ready: false,
             accounts: 0,
             watched: Vec::new(),
@@ -684,6 +701,7 @@ impl HubState {
             .iter()
             .flat_map(|s| s.repos.clone())
             .collect();
+        state.reconnect = Some((repos.clone(), sections.clone()));
         let task = Task::perform(setup(repos, sections), HubMessage::Ready);
         (state, task)
     }
@@ -797,9 +815,25 @@ impl HubState {
                 if v == HubView::Agents {
                     self.agents.reload();
                     self.agents.mark_seen();
+                    let options = Task::perform(
+                        async {
+                            let Ok(http) = gitkraft_platforms::ReqwestClient::new() else {
+                                return gitkraft_hub::assistant::catalog(Some(&[]), false);
+                            };
+                            let client = gitkraft_platforms::DynClient::new(http);
+                            let found = tokio::task::spawn_blocking(move || {
+                                futures::executor::block_on(gitkraft_hub::ai::discover(client))
+                            })
+                            .await
+                            .unwrap_or_default();
+                            gitkraft_hub::assistant::catalog(Some(&found), false)
+                        },
+                        HubMessage::AgentOptions,
+                    );
                     if self.agents.repos.is_none() {
-                        return self.load_agent_repos();
+                        return Task::batch([options, self.load_agent_repos()]);
                     }
+                    return options;
                 }
                 if v == HubView::Community
                     && self.community.items.is_none()
@@ -833,6 +867,66 @@ impl HubState {
                 }
                 self.row = None;
                 self.load_all()
+            }
+            HubMessage::AgentOptions(items) => {
+                self.agent_options = items;
+                Task::none()
+            }
+            HubMessage::SignIn(host) => {
+                if self.signin.is_some() {
+                    return Task::none();
+                }
+                self.notice = Some((format!("Asking {host} for a sign-in code…"), true));
+                Task::perform(
+                    async move {
+                        let http =
+                            gitkraft_platforms::ReqwestClient::new().map_err(|e| e.to_string())?;
+                        gitkraft_hub::signin::begin(&http, &host).await
+                    },
+                    HubMessage::SignInCode,
+                )
+            }
+            HubMessage::SignInCode(Err(e)) => {
+                self.notice = Some((format!("Sign-in failed: {e}"), false));
+                Task::none()
+            }
+            HubMessage::SignInCode(Ok(p)) => {
+                let _ = gitkraft_hub::browser::open(&p.code.verification_uri);
+                self.notice = Some((
+                    format!(
+                        "Enter {} at {} (copied). Waiting for you to approve…",
+                        p.code.user_code, p.code.verification_uri
+                    ),
+                    true,
+                ));
+                let copy = iced::clipboard::write::<HubMessage>(p.code.user_code.clone());
+                let wait = p.clone();
+                self.signin = Some(p);
+                let finish = Task::perform(
+                    async move {
+                        let http =
+                            gitkraft_platforms::ReqwestClient::new().map_err(|e| e.to_string())?;
+                        gitkraft_hub::signin::finish(&http, &wait).await
+                    },
+                    HubMessage::SignedIn,
+                );
+                Task::batch([copy, finish])
+            }
+            HubMessage::SignedIn(Err(e)) => {
+                self.signin = None;
+                self.notice = Some((format!("Sign-in failed: {e}"), false));
+                Task::none()
+            }
+            HubMessage::SignedIn(Ok(login)) => {
+                let host = self.signin.take().map(|p| p.host).unwrap_or_default();
+                self.notice = Some((format!("Signed in to {host} as {login}"), true));
+                match self.reconnect.clone() {
+                    Some((repos, sections)) => {
+                        self.ready = false;
+                        Task::perform(setup(repos, sections), HubMessage::Ready)
+                    }
+                    None => Task::none(),
+                }
             }
             HubMessage::Refresh => match self.active_index() {
                 Some(i) => self.load_section(i),
@@ -1694,7 +1788,7 @@ impl HubState {
             async move {
                 let ci = api.ci(&run.repo.host).ok_or("no account")?;
                 let ctx = gitkraft_hub::ai::failure_context(ci, &run, &job).await?;
-                let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
+                let llm = tokio::task::spawn_blocking(gitkraft_hub::assistant::assistant_default)
                     .await
                     .map_err(|e| e.to_string())?
                     .map_err(|e| e.to_string())?;
@@ -1746,7 +1840,7 @@ impl HubState {
                     .pr_detail(&pr.repo, pr.number)
                     .await
                     .map_err(|e| e.to_string())?;
-                let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
+                let llm = tokio::task::spawn_blocking(gitkraft_hub::assistant::assistant_default)
                     .await
                     .map_err(|e| e.to_string())?
                     .map_err(|e| e.to_string())?;
@@ -1799,7 +1893,7 @@ impl HubState {
         self.notice = Some(("asking the AI to triage the inbox…".into(), true));
         Task::perform(
             async move {
-                let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
+                let llm = tokio::task::spawn_blocking(gitkraft_hub::assistant::assistant_default)
                     .await
                     .map_err(|e| e.to_string())?
                     .map_err(|e| e.to_string())?;

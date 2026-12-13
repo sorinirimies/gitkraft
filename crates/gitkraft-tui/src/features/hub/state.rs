@@ -357,6 +357,10 @@ enum Msg {
         result: Result<image::DynamicImage, String>,
     },
     SetupFailed(String),
+    /// A device code to approve on the forge.
+    SignInCode(gitkraft_hub::signin::Pending),
+    /// The sign-in ended: the login, or why not.
+    SignedIn(Result<String, String>),
     /// Every repository the accounts can see, for the Agents view.
     AgentRepos {
         repos: Vec<gitkraft_platforms::model::RepoInfo>,
@@ -477,6 +481,12 @@ pub struct HubState {
     pub picker: Picker,
     /// Message for the status line.
     pub notice: Option<(String, bool, Instant)>,
+    /// A forge sign-in waiting for the approval in the browser.
+    pub signing_in: bool,
+    /// Who can run a routine, with what is set up marked (read when the Agents view opens).
+    pub agent_options: Vec<gitkraft_hub::assistant::Item>,
+    /// What setup was given, to connect again after a sign-in.
+    setup_repos: Vec<(PathBuf, Vec<String>)>,
     /// Setup finished: accounts are ready.
     pub ready: bool,
     /// Number of accounts found.
@@ -557,6 +567,9 @@ impl HubState {
             picker: Picker::halfblocks(),
             client: None,
             notice: None,
+            signing_in: false,
+            agent_options: Vec::new(),
+            setup_repos: Vec::new(),
             ready: false,
             accounts: 0,
             watched: Vec::new(),
@@ -621,6 +634,7 @@ impl HubState {
             state.project = gitkraft_hub::project::Project::of_dir(path);
             state.sync = gitkraft_hub::project::sync_status(path, &state.project);
         }
+        state.setup_repos = repos.clone();
         state.spawn_setup(repos);
         state
     }
@@ -671,6 +685,57 @@ impl HubState {
     }
 
     // ── Setup ────────────────────────────────────────────────────────────────
+
+    /// The next choice that can run the selected routine (the ones that are set up first).
+    pub fn cycle_agent(&mut self) -> Result<String, String> {
+        let Some(job) = self.agents.job() else {
+            return Err("no job selected".into());
+        };
+        let (h, m) = (job.harness, job.model.clone());
+        let items = &self.agent_options;
+        if items.is_empty() {
+            return self.agents.cycle_harness();
+        }
+        let now = items
+            .iter()
+            .position(|i| i.agent.runs(h, m.as_deref()))
+            .unwrap_or(items.len() - 1);
+        let n = items.len();
+        let next = (1..=n)
+            .map(|d| (now + d) % n)
+            .find(|&i| items[i].ready)
+            .unwrap_or((now + 1) % n);
+        let (kind, model) = items[next].agent.for_routine();
+        self.agents
+            .set_agent(kind, model)
+            .map(|t| format!("{t} ({})", items[next]))
+    }
+
+    /// Signs in to `host` with a device code: the code is shown as a notice, the browser opens,
+    /// and when approved the accounts are discovered again.
+    pub fn sign_in(&mut self, host: &str) {
+        let Some(rt) = self.handle() else { return };
+        if self.signing_in {
+            return;
+        }
+        self.signing_in = true;
+        self.set_notice(format!("asking {host} for a sign-in code…"), true);
+        let tx = self.tx.clone();
+        let host = host.to_string();
+        rt.spawn(async move {
+            let http = match ReqwestClient::new() {
+                Ok(c) => c,
+                Err(e) => return drop(tx.send(Msg::SignedIn(Err(e.to_string())))),
+            };
+            let pending = match gitkraft_hub::signin::begin(&http, &host).await {
+                Ok(p) => p,
+                Err(e) => return drop(tx.send(Msg::SignedIn(Err(e)))),
+            };
+            let _ = tx.send(Msg::SignInCode(pending.clone()));
+            let r = gitkraft_hub::signin::finish(&http, &pending).await;
+            let _ = tx.send(Msg::SignedIn(r));
+        });
+    }
 
     fn handle(&self) -> Option<tokio::runtime::Handle> {
         self.runtime.as_ref().map(|r| r.handle().clone())
@@ -1144,7 +1209,7 @@ impl HubState {
             let result = async {
                 let ci = api.ci(&run.repo.host).ok_or("no account")?;
                 let ctx = gitkraft_hub::ai::failure_context(ci, &run, &job).await?;
-                let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
+                let llm = tokio::task::spawn_blocking(gitkraft_hub::assistant::assistant_default)
                     .await
                     .map_err(|e| e.to_string())?
                     .map_err(|e| e.to_string())?;
@@ -1189,7 +1254,7 @@ impl HubState {
                     .pr_detail(&pr.repo, pr.number)
                     .await
                     .map_err(|e| e.to_string())?;
-                let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
+                let llm = tokio::task::spawn_blocking(gitkraft_hub::assistant::assistant_default)
                     .await
                     .map_err(|e| e.to_string())?
                     .map_err(|e| e.to_string())?;
@@ -1241,7 +1306,7 @@ impl HubState {
         self.set_notice("asking the AI to triage the inbox…".into(), true);
         rt.spawn(async move {
             let result = async {
-                let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
+                let llm = tokio::task::spawn_blocking(gitkraft_hub::assistant::assistant_default)
                     .await
                     .map_err(|e| e.to_string())?
                     .map_err(|e| e.to_string())?;
@@ -3014,6 +3079,27 @@ impl HubState {
                     self.set_notice(e.clone(), false);
                 }
                 self.pulse.contributions = Some(c);
+            }
+            Msg::SignInCode(p) => {
+                let _ = gitkraft_hub::browser::open(&p.code.verification_uri);
+                self.set_notice(
+                    format!(
+                        "enter {} at {}, then approve (waiting…)",
+                        p.code.user_code, p.code.verification_uri
+                    ),
+                    true,
+                );
+            }
+            Msg::SignedIn(Err(e)) => {
+                self.signing_in = false;
+                self.set_notice(format!("sign-in failed: {e}"), false);
+            }
+            Msg::SignedIn(Ok(login)) => {
+                self.signing_in = false;
+                self.set_notice(format!("signed in as {login}"), true);
+                self.ready = false;
+                let repos = self.setup_repos.clone();
+                self.spawn_setup(repos);
             }
             Msg::Done { text, ok, reload } => {
                 self.set_notice(text, ok);

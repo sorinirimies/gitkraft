@@ -298,6 +298,7 @@ pub(crate) fn nav(session: &Session, active: &str) -> Vec<NavItem> {
         ("inbox", "/inbox", "Inbox"),
         ("community", "/community", "Discussions & wiki"),
         ("keys", "/keys", "SSH keys"),
+        ("account", "/account", "Sign in"),
         ("agents", "/agents", "Routines"),
         ("notify", "/notify", "🔔 Notifications"),
     ] {
@@ -1572,6 +1573,76 @@ async fn inbox(cx: &Cx) -> Result<impl View> {
 }
 
 /// SSH keys of every account, with set-up, test and removal.
+#[page("/account")]
+async fn account_page(cx: &Cx) -> Result<impl View> {
+    use crate::actions::{SignIn, signin_status};
+    let session: &Session = app_context(cx);
+    let status = signin_status();
+    let (waiting, line, is_err) = match &status {
+        SignIn::Idle => (false, String::new(), false),
+        SignIn::Waiting { what, code, url } => (
+            true,
+            format!("Signing in to {what}: enter {code} at {url}, then approve. Waiting…"),
+            false,
+        ),
+        SignIn::Done(t) => (false, t.clone(), false),
+        SignIn::Failed(e) => (false, format!("Sign-in failed: {e}"), true),
+    };
+    let github = act_json(serde_json::json!({"action": "sign_in", "target": "github"}));
+    let copilot = act_json(serde_json::json!({"action": "sign_in", "target": "copilot"}));
+    let choice = gitkraft_hub::ai::AiChoice::load();
+    let now = choice
+        .harness
+        .clone()
+        .or_else(|| choice.provider.clone())
+        .unwrap_or_default();
+    let ai_items: Vec<(String, String)> = tokio::task::spawn_blocking(|| {
+        gitkraft_hub::assistant::catalog(None, true)
+            .into_iter()
+            .filter(|i| {
+                i.agent
+                    != gitkraft_hub::assistant::Agent::Harness(
+                        gitkraft_hub::agent_watch::HarnessKind::Builtin,
+                    )
+            })
+            .map(|i| {
+                let id = match i.agent {
+                    gitkraft_hub::assistant::Agent::Provider(p) => p.id.to_string(),
+                    gitkraft_hub::assistant::Agent::Harness(h) => h.name().to_string(),
+                };
+                (id, i.to_string())
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
+    let refresh = if waiting {
+        "<script>setTimeout(()=>location.reload(),3000)</script>"
+    } else {
+        ""
+    };
+    let busy = waiting;
+    Ok(view! {
+        shell(title: "Sign in · GitKraft".to_string(), nav: nav(session, "account"), vars: session.css_vars(), token: session.token().to_string(),
+            <h1>"Sign in"</h1>
+            <div class="meta">"A code appears here and github.com opens; type the code there and approve. No token to paste."</div>
+            if !line.is_empty() { <div class=(if is_err { "err" } else { "panel" })>(line)</div> }
+            <h2>"GitHub (pull requests, issues, CI)"</h2>
+            <div class="bar"><button class="primary" disabled=(busy) data-act=(github) onclick="actBtn(this)">"Sign in with GitHub"</button></div>
+            <h2>"GitHub Copilot (AI drafts)"</h2>
+            <div class="bar"><button class="primary" disabled=(busy) data-act=(copilot) onclick="actBtn(this)">"Sign in with Copilot"</button></div>
+            <h2>"What answers the AI drafts"</h2>
+            <div class="meta">"✓ = set up here: a key, a sign-in, or an agent harness on the PATH. Commit drafts, pull request summaries and CI explanations use it."</div>
+            <div class="bar">
+                <select id="ai-who" data-v=(now) onchange="act({action:'ai_pick',who:this.value})">
+                    for (id, label) in ai_items { <option value=(id)>(label)</option> }
+                </select>
+            </div>
+            (Unescaped::new_unchecked(refresh.to_string()))
+        )
+    })
+}
+
 #[page("/keys")]
 async fn keys_page(cx: &Cx) -> Result<impl View> {
     let session: &Session = app_context(cx);
@@ -1677,7 +1748,10 @@ struct Editing {
     enabled: bool,
     description: String,
     schedule: String,
-    harness: &'static str,
+    /// Who can run it: (value, harness, model, label).
+    agents: Vec<(String, String, String, String)>,
+    /// The value of the entry it runs on.
+    agent_now: String,
     model: String,
     prompt: String,
     workdir: String,
@@ -1697,6 +1771,9 @@ async fn agents_page(cx: &Cx) -> Result<impl View> {
     session.with_agents(|a| a.reload());
     session.agent_repos(false).await;
     let now = chrono::Local::now().naive_local();
+    let agents = tokio::task::spawn_blocking(|| gitkraft_hub::assistant::catalog(None, false))
+        .await
+        .unwrap_or_default();
     let page = session.with_agents(|a| {
         a.mark_seen();
         let act = |op: A| act_json(serde_json::json!({"action": "agent", "op": op}));
@@ -1776,7 +1853,19 @@ async fn agents_page(cx: &Cx) -> Result<impl View> {
             enabled: j.enabled,
             description: j.description.clone().unwrap_or_default(),
             schedule: j.schedule.clone(),
-            harness: j.harness.name(),
+            agents: agents
+                .iter()
+                .enumerate()
+                .map(|(n, i)| {
+                    let (h, m) = i.agent.for_routine();
+                    (n.to_string(), h.name().to_string(), m.unwrap_or_default(), i.to_string())
+                })
+                .collect(),
+            agent_now: agents
+                .iter()
+                .position(|i| i.agent.runs(j.harness, j.model.as_deref()))
+                .map(|n| n.to_string())
+                .unwrap_or_default(),
             model: j.model.clone().unwrap_or_default(),
             prompt: j.prompt.clone().unwrap_or_default(),
             workdir: j.workdir.clone().unwrap_or_default(),
@@ -1975,12 +2064,10 @@ async fn agents_page(cx: &Cx) -> Result<impl View> {
                                         </select>
                                     </label>
                                     <label>"Who runs it"
-                                        <select id="rt-harness" data-v=(e.harness)>
-                                            <option value="builtin">"GitKraft's own model"</option>
-                                            <option value="pi">"pi"</option>
-                                            <option value="copilot">"Copilot CLI"</option>
-                                            <option value="vscode">"VS Code chat"</option>
-                                            <option value="zed">"Zed"</option>
+                                        <select id="rt-agent" data-v=(e.agent_now) onchange="rtPick(this)">
+                                            for (n, h, m, label) in e.agents.clone() {
+                                                <option value=(n) data-harness=(h) data-model=(m)>(label)</option>
+                                            }
                                         </select>
                                     </label>
                                 </div>

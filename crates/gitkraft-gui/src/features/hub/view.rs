@@ -455,16 +455,34 @@ fn dashboard<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
         }
         (Some(slot), None) if slot.loading => text("Loading…").size(13).color(c.text_secondary).into(),
         _ if !hub.ready => text("Connecting accounts…").size(13).color(c.text_secondary).into(),
-        _ if hub.accounts == 0 => text("No accounts found.\n\nSet GITHUB_TOKEN, GITLAB_TOKEN or CODEBERG_TOKEN (or GITKRAFT_TOKEN_<HOST>),\nor log in with `gh auth login`.\nSelf-hosted: add [[account]] to accounts.toml.").size(13).color(c.text_secondary).into(),
+        _ if hub.accounts == 0 => text("No accounts found.\n\nUse Sign in with GitHub, or set GITHUB_TOKEN, GITLAB_TOKEN or CODEBERG_TOKEN\n(or GITKRAFT_TOKEN_<HOST>), or log in with `gh auth login`.\nSelf-hosted: add [[account]] to accounts.toml.").size(13).color(c.text_secondary).into(),
         _ => text("Nothing loaded.").size(13).color(c.text_secondary).into(),
     };
     let refresh = button(text("Refresh").size(12))
         .on_press(HubMessage::Refresh)
         .style(theme::toolbar_button)
         .padding([3, 10]);
-    let left = column![container(refresh).padding([6, 8]), list]
-        .width(Length::FillPortion(4))
-        .height(Length::Fill);
+    let sign_in = button(
+        text(if hub.signin.is_some() {
+            "Waiting…"
+        } else {
+            "Sign in with GitHub"
+        })
+        .size(12),
+    )
+    .on_press_maybe(
+        hub.signin
+            .is_none()
+            .then(|| HubMessage::SignIn("github.com".into())),
+    )
+    .style(theme::toolbar_button)
+    .padding([3, 10]);
+    let left = column![
+        container(row![refresh, sign_in].spacing(6)).padding([6, 8]),
+        list
+    ]
+    .width(Length::FillPortion(4))
+    .height(Length::Fill);
     let right = container(detail(hub, c))
         .padding(12)
         .width(Length::FillPortion(6))
@@ -1849,6 +1867,30 @@ fn agents<'a>(hub: &'a HubState, c: &ThemeColors) -> El<'a> {
                     ]
                     .spacing(6),
                 )
+                .push({
+                    let model = job.model.as_deref();
+                    let current = hub
+                        .agent_options
+                        .iter()
+                        .find(|i| i.agent.runs(job.harness, model))
+                        .cloned();
+                    row![
+                        text("Runs on").size(12).color(c.text_secondary),
+                        iced::widget::pick_list(hub.agent_options.clone(), current, |i| {
+                            let (h, m) = i.agent.for_routine();
+                            HubMessage::Agent(A::SetAgent(h.name().to_string(), m))
+                        })
+                        .placeholder(if hub.agent_options.is_empty() {
+                            "Looking…"
+                        } else {
+                            "Pick who runs it"
+                        })
+                        .text_size(12)
+                        .width(Length::Fill),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center)
+                })
                 .push(
                     text(format!("next run {}", AgentsState::when(next)))
                         .size(11)

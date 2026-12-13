@@ -265,7 +265,7 @@ impl GitKraft {
             Message::CommitMessageChanged(_)
             | Message::CreateCommit
             | Message::DraftCommitMessage
-            | Message::AiPresetPicked(_)
+            | Message::AiAgentPicked(_)
             | Message::AiGetKey
             | Message::AiDiscover
             | Message::AiDiscovered(_)

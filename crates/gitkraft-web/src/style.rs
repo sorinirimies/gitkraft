@@ -380,9 +380,10 @@ function gkCreate(f){
   act(p).finally(()=>{b.disabled=false;b.textContent='Create';});
   return false;
 }
+function rtPick(s){const o=s.selectedOptions[0];const m=document.getElementById('rt-model');if(o&&m)m.value=o.dataset.model||'';}
 function rtSave(b){
   const v=id=>{const e=document.getElementById(id);return e?e.value:'';};
-  const edit={kind:v('rt-kind'),harness:v('rt-harness'),schedule:v('rt-schedule'),model:v('rt-model'),prompt:v('rt-prompt'),workdir:v('rt-workdir'),description:v('rt-desc')};
+  const edit={kind:v('rt-kind'),harness:((document.getElementById('rt-agent')||{selectedOptions:[]}).selectedOptions[0]||{dataset:{}}).dataset.harness||'builtin',schedule:v('rt-schedule'),model:v('rt-model'),prompt:v('rt-prompt'),workdir:v('rt-workdir'),description:v('rt-desc')};
   act({action:'agent',op:{edit:edit}});
 }
 document.addEventListener('DOMContentLoaded',()=>document.querySelectorAll('select[data-v]').forEach(s=>{s.value=s.dataset.v;}));

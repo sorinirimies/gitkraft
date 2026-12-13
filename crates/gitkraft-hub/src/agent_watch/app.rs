@@ -31,7 +31,8 @@ pub async fn run_in_app<C: HttpClient + Clone>(
     };
     let policy = crate::review_ai::Policy::load(config_dir)?;
     let llm = if job.harness == HarnessKind::Builtin {
-        crate::wiki_git::blocking(crate::ai::remote_default)
+        let spec = job.model.clone();
+        crate::wiki_git::blocking(move || crate::assistant::remote_for(spec.as_deref()))
             .await
             .ok()
             .and_then(Result::ok)

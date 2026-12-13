@@ -335,24 +335,24 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
         can_draft.then_some(Message::DraftCommitMessage),
     );
     let preset = crate::features::commits::update::current_preset(&state.ai_choice);
-    let ready_for = |p: &gitkraft_hub::ai::Preset| {
-        state
-            .ai_found
-            .iter()
-            .flatten()
-            .any(|f| gitkraft_hub::ai::Preset::of_url(&f.base_url) == Some(*p))
-    };
-    let items: Vec<ProviderItem> = gitkraft_hub::ai::Preset::ALL
+    use gitkraft_hub::assistant::{Agent, Item};
+    let items: Vec<Item> =
+        gitkraft_hub::assistant::catalog(Some(state.ai_found.as_deref().unwrap_or(&[])), true);
+    let harness = state
+        .ai_choice
+        .harness
+        .as_deref()
+        .and_then(gitkraft_hub::agent_watch::HarnessKind::parse)
+        .filter(|h| *h != gitkraft_hub::agent_watch::HarnessKind::Builtin);
+    let agent = harness.map_or(Agent::Provider(preset), Agent::Harness);
+    let current = items
         .iter()
-        .map(|p| ProviderItem {
-            preset: *p,
-            ready: ready_for(p),
-        })
-        .collect();
-    let current = ProviderItem {
-        preset,
-        ready: ready_for(&preset),
-    };
+        .find(|i| i.agent == agent)
+        .cloned()
+        .unwrap_or(Item {
+            agent,
+            ready: false,
+        });
     // Models are offered only for a provider that is set up.
     let options: Vec<String> = state
         .ai_found
@@ -366,6 +366,13 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
         .model
         .clone()
         .or_else(|| (!preset.model.is_empty()).then(|| preset.model.to_string()));
+    let harness_model = state.ai_choice.harness_model.clone().unwrap_or_default();
+    let harness_hint = gitkraft_hub::assistant::pi_default_model()
+        .filter(|_| harness == Some(gitkraft_hub::agent_watch::HarnessKind::Pi))
+        .map_or_else(
+            || "the harness's own model".to_string(),
+            |m| format!("default: {m}"),
+        );
     let refresh = button(
         text(if state.ai_discovering {
             "Looking\u{2026}"
@@ -377,7 +384,17 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
     .padding([2, 8])
     .style(theme::toolbar_button)
     .on_press_maybe((!state.ai_discovering).then_some(Message::AiDiscover));
-    let model_row: Element<'_, Message> = if current.ready {
+    let model_row: Element<'_, Message> = if harness.is_some() {
+        row![
+            text("Model").size(11).color(c.muted),
+            text_input(&harness_hint, &harness_model)
+                .on_input(Message::AiModelInput)
+                .size(11)
+                .width(Length::Fill),
+        ]
+        .spacing(4)
+        .into()
+    } else if current.ready {
         row![
             pick_list(options, current_model, Message::AiDefaultModel)
                 .placeholder("Default model")
@@ -395,8 +412,8 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
     };
     let ai_row = column![
         row![
-            pick_list(items, Some(current), |i: ProviderItem| {
-                Message::AiPresetPicked(i.preset)
+            pick_list(items, Some(current.clone()), |i: Item| {
+                Message::AiAgentPicked(i.agent)
             })
             .text_size(11)
             .width(Length::Fill),
@@ -414,7 +431,9 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
             )
         } else if !current.ready && state.ai_found.is_some() {
             Element::from(
-                text(if preset.is_login() {
+                text(if harness.is_some() {
+                    "Not installed: it must be on your PATH."
+                } else if preset.is_login() {
                     "Not signed in: use Sign in."
                 } else if preset.is_local() {
                     "Not running on this machine."
@@ -428,36 +447,41 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
             Space::new().height(0).into()
         },
         model_row,
-        row![
-            text_input("API key (stored in the keyring)", &state.ai_key_input)
-                .secure(true)
-                .on_input(Message::AiKeyInput)
-                .on_submit(Message::AiSaveKey)
-                .size(11)
-                .width(Length::Fill),
-            button(
-                text(if preset.is_login() {
-                    "Sign in"
-                } else {
-                    "Get key"
-                })
-                .size(11)
-            )
-            .padding([2, 8])
-            .style(theme::toolbar_button)
-            .on_press_maybe(if preset.is_login() {
-                state.ai_device.is_none().then_some(Message::AiSignIn)
-            } else {
-                preset.needs_key_page().then_some(Message::AiGetKey)
-            }),
-            button(text("Save key").size(11))
+        if harness.is_some() {
+            Element::from(Space::new().height(0))
+        } else {
+            row![
+                text_input("API key (stored in the keyring)", &state.ai_key_input)
+                    .secure(true)
+                    .on_input(Message::AiKeyInput)
+                    .on_submit(Message::AiSaveKey)
+                    .size(11)
+                    .width(Length::Fill),
+                button(
+                    text(if preset.is_login() {
+                        "Sign in"
+                    } else {
+                        "Get key"
+                    })
+                    .size(11)
+                )
                 .padding([2, 8])
                 .style(theme::toolbar_button)
-                .on_press_maybe(
-                    (!state.ai_key_input.trim().is_empty()).then_some(Message::AiSaveKey)
-                ),
-        ]
-        .spacing(4),
+                .on_press_maybe(if preset.is_login() {
+                    state.ai_device.is_none().then_some(Message::AiSignIn)
+                } else {
+                    preset.needs_key_page().then_some(Message::AiGetKey)
+                }),
+                button(text("Save key").size(11))
+                    .padding([2, 8])
+                    .style(theme::toolbar_button)
+                    .on_press_maybe(
+                        (!state.ai_key_input.trim().is_empty()).then_some(Message::AiSaveKey)
+                    ),
+            ]
+            .spacing(4)
+            .into()
+        },
     ]
     .spacing(2);
     let body_hint: Element<'_, Message> = if tab.commit_body.is_empty() {
@@ -513,22 +537,4 @@ fn commit_view(state: &GitKraft) -> Element<'_, Message> {
     .height(Length::Fill);
 
     view_utils::surface_panel(content, Length::FillPortion(2))
-}
-
-/// A provider in the list; ticked when it is set up (a key, a sign-in or a local server found).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ProviderItem {
-    preset: gitkraft_hub::ai::Preset,
-    ready: bool,
-}
-
-impl std::fmt::Display for ProviderItem {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{} {}",
-            if self.ready { "\u{2713}" } else { "  " },
-            self.preset.label
-        )
-    }
 }

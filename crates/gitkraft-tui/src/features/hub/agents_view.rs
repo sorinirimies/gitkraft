@@ -74,7 +74,7 @@ pub fn render(
         Constraint::Length(9),
     ])
     .split(cols[1]);
-    render_settings(a, frame, right[0], theme);
+    render_settings(a, &hub.agent_options, frame, right[0], theme);
     render_repos(a, frame, right[1], theme, hits);
     render_report(a, frame, right[2], theme);
 }
@@ -257,7 +257,13 @@ fn render_history(a: &AgentsState, frame: &mut Frame, area: Rect, theme: &UiThem
     frame.render_widget(BarChart::new(groups).block(b), area);
 }
 
-fn render_settings(a: &AgentsState, frame: &mut Frame, area: Rect, theme: &UiTheme) {
+fn render_settings(
+    a: &AgentsState,
+    options: &[gitkraft_hub::assistant::Item],
+    frame: &mut Frame,
+    area: Rect,
+    theme: &UiTheme,
+) {
     let title = a
         .job()
         .map_or(" Job ".to_string(), |j| format!(" {} ", j.name));
@@ -289,10 +295,13 @@ fn render_settings(a: &AgentsState, frame: &mut Frame, area: Rect, theme: &UiThe
             label("harness"),
             val(format!(
                 "{}  model {}  ",
-                job.harness.name(),
+                options
+                    .iter()
+                    .find(|i| i.agent.runs(job.harness, job.model.as_deref()))
+                    .map_or_else(|| job.harness.name().to_string(), |i| i.to_string()),
                 job.model.as_deref().unwrap_or("default")
             )),
-            Span::styled("h harness · m model", muted(theme)),
+            Span::styled("h next agent (✓ = set up) · m model", muted(theme)),
         ]),
         Line::from(vec![
             label("projects"),

@@ -283,6 +283,8 @@ impl Preset {
             model: (!self.model.is_empty()).then(|| self.model.to_string()),
             base_url: Some(self.base_url.to_string()),
             defaults: std::collections::BTreeMap::new(),
+            harness: None,
+            harness_model: None,
         }
     }
 }
@@ -310,9 +312,21 @@ pub struct AiChoice {
     /// The default model of each provider (by preset id), restored when it is picked again.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub defaults: std::collections::BTreeMap<String, String>,
+    /// An agent harness answers instead of a provider (`pi`, `copilot`); none: the provider does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    /// The harness's model; its own default when empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness_model: Option<String>,
 }
 
 impl AiChoice {
+    /// Makes a harness the one that answers.
+    pub fn pick_harness(&mut self, harness: &str, model: Option<String>) {
+        self.harness = Some(harness.to_string());
+        self.harness_model = model.filter(|m| !m.trim().is_empty());
+    }
+
     /// Makes `preset` the provider, with the model last chosen for it (else its own default).
     pub fn pick_preset(&mut self, preset: &Preset) {
         let defaults = std::mem::take(&mut self.defaults);
@@ -1000,8 +1014,16 @@ pub async fn explain_failure(llm: &impl Llm, ctx: &FailureContext) -> Result<Str
 /// # Errors
 /// No key for a provider that needs one.
 pub fn remote_from_env(client: DynClient) -> Result<Remote, AiError> {
+    remote_from_choice(client, &AiChoice::load())
+}
+
+/// Like [`remote_from_env`], for this `choice` instead of the saved one.
+///
+/// # Errors
+/// No key for a provider that needs one.
+pub fn remote_from_choice(client: DynClient, choice: &AiChoice) -> Result<Remote, AiError> {
     let env = |n: &str| std::env::var(n).ok();
-    let mut config = AiChoice::load().apply(AiConfig::from_env(&env));
+    let mut config = choice.apply(AiConfig::from_env(&env));
     let mut key = config.key(&env, &gitkraft_platforms::credentials::SystemKeyring)?;
     if Preset::of_url(&config.base_url).is_some_and(|p| p.is_login()) {
         // The saved secret is the GitHub sign-in: trade it for a Copilot token now.

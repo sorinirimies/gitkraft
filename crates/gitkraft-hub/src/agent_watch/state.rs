@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use super::config::HarnessKind;
 use super::schedule::Schedule;
 use super::{AgentWatch, Job, Kind, Lease, Report, Store, due, local, next_run};
 use chrono::NaiveDateTime;
@@ -528,6 +529,34 @@ impl AgentsState {
         )
     }
 
+    /// Sets who runs the selected job and with which model in one go (an entry of
+    /// [`crate::assistant::catalog`]).
+    ///
+    /// # Errors
+    /// No job, or the file could not be saved.
+    pub fn set_agent(
+        &mut self,
+        harness: HarnessKind,
+        model: Option<String>,
+    ) -> Result<String, String> {
+        self.change(
+            |j| {
+                j.harness = harness;
+                j.model = model.clone().filter(|m| !m.trim().is_empty());
+            },
+            |j| {
+                format!(
+                    "runs on {}{}",
+                    j.harness.name(),
+                    j.model
+                        .as_deref()
+                        .map(|m| format!(" · {m}"))
+                        .unwrap_or_default()
+                )
+            },
+        )
+    }
+
     /// Sets the model of the selected job (empty: the harness default).
     ///
     /// # Errors
@@ -798,6 +827,9 @@ pub enum AgentAction {
     NextSchedule,
     /// Next harness.
     NextHarness,
+    /// Who runs the job and with which model: a harness name and its model (a provider is the
+    /// `builtin` harness with a `<provider id>/<model>` model).
+    SetAgent(String, Option<String>),
     /// Next visibility filter.
     NextVisibility,
     /// Next host filter.
@@ -860,6 +892,10 @@ impl AgentsState {
             AgentAction::ToggleEnabled => self.toggle_enabled(),
             AgentAction::NextSchedule => self.cycle_schedule(),
             AgentAction::NextHarness => self.cycle_harness(),
+            AgentAction::SetAgent(h, m) => match HarnessKind::parse(h) {
+                Some(kind) => self.set_agent(kind, m.clone()),
+                None => Err(format!("unknown harness `{h}`")),
+            },
             AgentAction::NextVisibility => self.cycle_visibility(),
             AgentAction::NextHost => self.cycle_host(),
             AgentAction::Flip(f) => self.flip(*f),
@@ -909,6 +945,27 @@ mod tests {
             private,
             ..RepoInfo::default()
         }
+    }
+
+    #[test]
+    fn set_agent_sets_harness_and_model_together_and_rejects_unknown_ones() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let mut s = state(&tmp);
+        s.add_job("oss").expect("add");
+        s.apply(&AgentAction::SetAgent("pi".into(), Some("p/m".into())))
+            .expect("set");
+        let j = s.job().expect("job");
+        assert_eq!(
+            (j.harness, j.model.as_deref()),
+            (HarnessKind::Pi, Some("p/m"))
+        );
+        s.apply(&AgentAction::SetAgent("builtin".into(), None))
+            .expect("set");
+        assert_eq!(s.job().expect("job").model, None);
+        assert!(
+            s.apply(&AgentAction::SetAgent("emacs".into(), None))
+                .is_err()
+        );
     }
 
     #[test]

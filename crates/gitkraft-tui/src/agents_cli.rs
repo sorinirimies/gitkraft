@@ -331,7 +331,7 @@ async fn execute(
 ) -> Result<String> {
     let policy = Policy::load(&config_dir()?).map_err(|e| anyhow!(e))?;
     let llm: Option<Remote> = if job.harness == HarnessKind::Builtin {
-        gitkraft_hub::ai::remote_default().ok()
+        gitkraft_hub::assistant::remote_for(job.model.as_deref()).ok()
     } else {
         None
     };

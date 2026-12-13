@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use anyhow::{Result, anyhow, bail};
-use gitkraft_hub::ai::{Llm, Remote};
+use gitkraft_hub::ai::Llm;
 use gitkraft_hub::commit_ai::{self, RawStyle};
 
 fn global_dir() -> Option<std::path::PathBuf> {
@@ -63,8 +63,8 @@ pub async fn message(
 }
 
 /// The model from the environment and the keyring.
-pub(crate) fn real_llm() -> Result<Remote> {
-    Ok(gitkraft_hub::ai::remote_default()?)
+pub(crate) fn real_llm() -> Result<gitkraft_hub::assistant::Assistant> {
+    Ok(gitkraft_hub::assistant::assistant_default()?)
 }
 
 /// A drafted message for the repository at `dir`, blocking; for a background thread of a UI.
@@ -92,7 +92,12 @@ pub fn run(dir: &Path, dry_run: bool, init_file: bool, json: bool) -> Result<Str
         .enable_all()
         .build()?;
     if dry_run {
-        return rt.block_on(message(None::<&Remote>, dir, global_dir().as_deref(), json));
+        return rt.block_on(message(
+            None::<&gitkraft_hub::assistant::Assistant>,
+            dir,
+            global_dir().as_deref(),
+            json,
+        ));
     }
     let llm = real_llm()?;
     rt.block_on(message(Some(&llm), dir, global_dir().as_deref(), json))

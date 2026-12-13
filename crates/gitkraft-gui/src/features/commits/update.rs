@@ -153,9 +153,18 @@ pub(crate) fn update(state: &mut GitKraft, message: Message) -> Task<Message> {
 
         Message::CommitMessageChanged(msg) => set_field!(state, commit_message, msg),
 
-        Message::AiPresetPicked(p) => {
-            // A new provider has other models: start from its default.
-            state.ai_choice.pick_preset(&p);
+        Message::AiAgentPicked(agent) => {
+            use gitkraft_hub::agent_watch::HarnessKind;
+            use gitkraft_hub::assistant::Agent;
+            match agent {
+                // A new provider has other models: start from its default.
+                Agent::Provider(p) => state.ai_choice.pick_preset(&p),
+                Agent::Harness(HarnessKind::Builtin) => {
+                    state.ai_choice.harness = None;
+                    state.ai_choice.harness_model = None;
+                }
+                Agent::Harness(h) => state.ai_choice.pick_harness(h.name(), None),
+            }
             save_ai_choice(state);
             Task::none()
         }
@@ -283,6 +292,11 @@ pub(crate) fn update(state: &mut GitKraft, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::AiModelInput(m) | Message::AiDefaultModel(m) => {
+            if state.ai_choice.harness.is_some() {
+                state.ai_choice.harness_model = (!m.trim().is_empty()).then(|| m.clone());
+                save_ai_choice(state);
+                return Task::none();
+            }
             let preset = current_preset(&state.ai_choice);
             state.ai_choice.set_model(&preset, &m);
             save_ai_choice(state);
@@ -320,10 +334,11 @@ pub(crate) fn update(state: &mut GitKraft, message: Message) -> Task<Message> {
             tab.status_message = Some("Asking the AI for a commit message…".into());
             Task::perform(
                 async move {
-                    let llm = tokio::task::spawn_blocking(gitkraft_hub::ai::remote_default)
-                        .await
-                        .map_err(|e| e.to_string())?
-                        .map_err(|e| e.to_string())?;
+                    let llm =
+                        tokio::task::spawn_blocking(gitkraft_hub::assistant::assistant_default)
+                            .await
+                            .map_err(|e| e.to_string())?
+                            .map_err(|e| e.to_string())?;
                     let global = gitkraft_hub::commit_ai::global_dir();
                     gitkraft_hub::commit_ai::draft(&llm, &path, global.as_deref())
                         .await

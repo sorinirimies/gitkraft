@@ -372,6 +372,7 @@ fn open_keys(hub: &mut HubState) {
 fn open_agents(hub: &mut HubState) {
     hub.view = View::Agents;
     hub.agents.reload();
+    hub.agent_options = gitkraft_hub::assistant::catalog(None, false);
     if hub.agents.repos.is_none() {
         hub.load_agent_repos();
     }
@@ -441,7 +442,7 @@ fn agents_key(hub: &mut HubState, key: KeyEvent) -> Outcome {
         }
         KeyCode::Char('e') => hub.agents.toggle_enabled(),
         KeyCode::Char('s') => hub.agents.cycle_schedule(),
-        KeyCode::Char('h') => hub.agents.cycle_harness(),
+        KeyCode::Char('h') => hub.cycle_agent(),
         KeyCode::Char('v') => hub.agents.cycle_visibility(),
         KeyCode::Char('H') => hub.agents.cycle_host(),
         KeyCode::Char('f') => hub.agents.flip(Flag::Forks),
@@ -738,6 +739,7 @@ fn dashboard_key(hub: &mut HubState, key: KeyEvent) -> Outcome {
             }
         }
         KeyCode::Char('R') => hub.load_all(),
+        KeyCode::Char('U') => hub.sign_in("github.com"),
         KeyCode::Char('p') => open_pulse(hub),
         KeyCode::Char('n') => hub.toggle_notifications(false),
         KeyCode::Char('N') => hub.toggle_notifications(true),

@@ -612,7 +612,7 @@ fn render_list(
         let text = if !hub.ready {
             "Connecting accounts…".to_string()
         } else if hub.accounts == 0 {
-            "No accounts found.\n\nSet GITHUB_TOKEN, GITLAB_TOKEN or CODEBERG_TOKEN\n(or GITKRAFT_TOKEN_<HOST>), or log in with `gh auth login`.\nSelf-hosted: add [[account]] to accounts.toml.".to_string()
+            "No accounts found.\n\nPress U to sign in with GitHub, or set GITHUB_TOKEN, GITLAB_TOKEN\nor CODEBERG_TOKEN (or GITKRAFT_TOKEN_<HOST>), or log in with `gh auth login`.\nSelf-hosted: add [[account]] to accounts.toml.".to_string()
         } else if slot.loading {
             "Loading…".to_string()
         } else {
