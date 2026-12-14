@@ -391,7 +391,7 @@ Options: `--write`, `--allow-force`, `--repo host/owner/name` (env `GITKRAFT_MCP
 |---|---|
 | macOS (Homebrew) | `brew tap sorinirimies/tap && brew trust --tap sorinirimies/tap`, then `brew install --cask gitkraft` (the app) and `brew install gitkraft-tui gitkraft-web gitkraft-mcp` |
 | Linux (Homebrew) | the same, without the cask |
-| Arch (AUR) | `paru -S gitkraft-bin` (prebuilt) or `paru -S gitkraft` (built from source) |
+| Arch, EndeavourOS, Manjaro | `yay -S gitkraft` after adding the repository once ([below](#arch-linux)) |
 | Linux (Snap) | `snap install gitkraft` / `snap install gitkraft-tui` |
 | Linux (Flathub) | `flatpak install flathub io.github.sorinirimies.GitKraft` (once accepted) |
 | Debian 12+, Ubuntu 22.04+, Pop!_OS, Mint (apt) | add the repository once, then updates come with the system (commands below) |
@@ -414,6 +414,52 @@ sudo apt install gitkraft gitkraft-tui gitkraft-web gitkraft-mcp
 The macOS app is not notarized yet: if macOS refuses to open it, run
 `xattr -dr com.apple.quarantine /Applications/GitKraft.app`. How each channel is published:
 [`packaging/STORES.md`](packaging/STORES.md).
+
+### Arch Linux
+<a id="arch-linux"></a>
+
+Works on Arch, EndeavourOS, Manjaro and CachyOS (x86_64). Prebuilt packages come from the
+[arch-repo](https://github.com/sorinirimies/arch-repo) pacman repository, which repacks each
+release, so `yay`, `paru` and `pacman` find GitKraft by name and updates come with
+`yay -Syu`. The package installs `gitkraft`, `gitkraft-tui`, `gitkraft-web` and `gitkraft-mcp`, the desktop entries and the icons.
+
+**1. Add the repository, once** (safe to run again). bash, zsh or any POSIX `sh`:
+
+```sh
+U=https://github.com/sorinirimies/arch-repo/releases/download/x86_64
+grep -q '^\[sorinirimies\]' /etc/pacman.conf || printf '\n[sorinirimies]\nSigLevel = Optional TrustAll\nServer = %s\n' "$U" | sudo tee -a /etc/pacman.conf >/dev/null
+```
+
+Nushell:
+
+```nu
+let url = "https://github.com/sorinirimies/arch-repo/releases/download/x86_64"
+if not (open --raw /etc/pacman.conf | str contains "[sorinirimies]") {
+    $"\n[sorinirimies]\nSigLevel = Optional TrustAll\nServer = ($url)\n" | ^sudo tee -a /etc/pacman.conf | ignore
+}
+```
+
+**2. Install:**
+
+```sh
+sudo pacman -Syu gitkraft      # or: yay -S gitkraft
+```
+
+**Check it:** `pacman -Si gitkraft` shows `Repository : sorinirimies`.
+
+**Troubleshooting**
+
+| You see | Fix |
+|---|---|
+| `target not found: gitkraft` | Run `sudo pacman -Sy` (or `yay -Syu`) first; check `pacman-conf --repo=sorinirimies Server` prints the URL on one line. |
+| `failed retrieving file … .sig` / `404` | The `SigLevel` line is missing or split over two lines. Open `/etc/pacman.conf` and make the block exactly three lines (`[sorinirimies]`, `SigLevel = Optional TrustAll`, `Server = …`). |
+| `unknown trust` / `invalid or corrupted package` | The repo is not signed yet; keep `SigLevel = Optional TrustAll` until the signed setup is announced in the arch-repo README. |
+| `error: unable to lock database` | Another pacman or yay is running; wait for it, or remove `/var/lib/pacman/db.lck` if none is. |
+
+**Remove:** `sudo pacman -Rns gitkraft`; to drop the repository too, delete the `[sorinirimies]` block from `/etc/pacman.conf`.
+
+The repository is unsigned for now, so the packages are only protected by HTTPS from GitHub.
+Prefer to build it yourself? Use `cargo install` or build from source.
 
 ## Keyboard Shortcuts
 
