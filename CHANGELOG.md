@@ -4,6 +4,71 @@ All notable changes to this project are documented here. It is generated from
 [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org) — do not edit it by hand.
 
+## [1.6.2](https://github.com/sorinirimies/gitkraft/compare/v1.6.1...v1.6.2) — 2026-12-14
+
+### ✨ Features
+
+- Sign in with GitHub from GUI, TUI and web; choose who runs routines and AI drafts (providers or pi/copilot harness) ([`1339ccd`](https://github.com/sorinirimies/gitkraft/commit/1339ccdac8de5811923f959f50b0c7f70cf75382))
+- **gui:** One provider list with ready marks, auto-detect at start ([`ff0b708`](https://github.com/sorinirimies/gitkraft/commit/ff0b708789e753a2539a3a30f1fe75cfe3812ddd))
+- **ai:** Default model picker, remembered per provider ([`3a0086b`](https://github.com/sorinirimies/gitkraft/commit/3a0086bed83ac84c100ceaf08c26216916d91335))
+- **ai:** Sign in with GitHub Copilot (device code), no key to paste ([`3d8ed1c`](https://github.com/sorinirimies/gitkraft/commit/3d8ed1c75f8bde9c2a01dd85b354c6af2e281bfc))
+- **ai:** More providers and local servers as presets, Get key button, key per endpoint ([`3998388`](https://github.com/sorinirimies/gitkraft/commit/3998388dfa80ddf47af6d8a8adb3178ceec17685))
+- **tui,web:** Branch sheet and branch/stash search, same as the GUI ([`c75135a`](https://github.com/sorinirimies/gitkraft/commit/c75135a4c90f9a1bbc7a772dd38541bcf4ae1714))
+- **gui:** Branch sheet in the status bar (local, expand for remote, search); branch and stash search in the sidebar ([`6db9271`](https://github.com/sorinirimies/gitkraft/commit/6db9271272885f948e8edde4ffabf3b14a74c6e1))
+- **ai:** Find available models (keys, Ollama, LM Studio) and pick one in the GUI ([`3220489`](https://github.com/sorinirimies/gitkraft/commit/3220489d11aee2aabb01fd6b45a6510094f90fd7))
+- **ai:** Self-contained agent mode for commit drafts (read-only repo tools over the API), model and key selector in the GUI; drop the pi/copilot fallback ([`101ff34`](https://github.com/sorinirimies/gitkraft/commit/101ff3498fd5527b432c056d70e49c9c4f924d31))
+- **hub:** Live agent output while a routine runs; stop the web page reloading forever ([`2fcfd20`](https://github.com/sorinirimies/gitkraft/commit/2fcfd20fdee8c12d83978e13e7d6bc28f2db8d65))
+- **hub:** One Save form in the GUI, edit-all walk-through and description in the TUI ([`f385f05`](https://github.com/sorinirimies/gitkraft/commit/f385f05b074dd4a491205039e0bc28a794255e3e))
+- **hub:** Routine starter templates on web, GUI and TUI ([`0a99a2d`](https://github.com/sorinirimies/gitkraft/commit/0a99a2d2181fcd0c6f68b309d9159fffe0c5029b))
+- **hub:** Routines: tasks with your own instructions, background service, editor UI on web/GUI/TUI, CLI and MCP ([`0840fd6`](https://github.com/sorinirimies/gitkraft/commit/0840fd6b6d75a91db3d4949ecd43005f2e782004))
+- **hub:** GitHub-style review on the web: threads under their lines, reply, resolve, pending review ([`db13656`](https://github.com/sorinirimies/gitkraft/commit/db136562793e6300e9a11a67c4cf5075269249e4))
+- **hub:** Open issues and pull requests, rendered Markdown, labelled filterable lists and a merge box on the web ([`3df09b6`](https://github.com/sorinirimies/gitkraft/commit/3df09b6c974c3433bba3612a7b9029b88d02de06))
+
+### 🐛 Bug fixes
+
+- **gui:** Say why no models were found ([`7d580d7`](https://github.com/sorinirimies/gitkraft/commit/7d580d7c8e30248815c0507615628f71ab4256c6))
+- **ai:** Draft with a local agent (pi, copilot) when no API key is set; warn when routines stop with the app ([`97e3cc8`](https://github.com/sorinirimies/gitkraft/commit/97e3cc84818e876c8c1d00da24b1997dbf4da97e))
+- Service_path unix-only separators; force codeberg mirror push ([`df04811`](https://github.com/sorinirimies/gitkraft/commit/df048116824d20cb13128c51687989335db6c66e))
+- **snap:** Install rustup by script in the rust-deps part, so the GUI snap builds ([`bad8f38`](https://github.com/sorinirimies/gitkraft/commit/bad8f38e7aa92b930bc3fdaa0b6205c883316fa6))
+
+### 📚 Documentation
+
+- Install from the arch-repo pacman repository (bash, zsh, Nushell) ([`3663806`](https://github.com/sorinirimies/gitkraft/commit/3663806139c5eba9d742adbe05298b2f912ebc32))
+
+### 🧪 Tests
+
+- **tui:** The agents view test no longer depends on the tools installed on the machine ([`33aea5a`](https://github.com/sorinirimies/gitkraft/commit/33aea5a043f60aa0a53a19ed03b77a9a310cb099))
+
+### 📦 Dependencies
+
+- Nightly cargo update 2026-12-14 ([`00b898e`](https://github.com/sorinirimies/gitkraft/commit/00b898e6f176712e38fcf54bc887a4840c0c7629))
+- Nightly cargo update 2026-12-05 ([`d544d0e`](https://github.com/sorinirimies/gitkraft/commit/d544d0e32c96bc331d53a2b36fb853e27d1a4f56))
+- Nightly cargo update 2026-12-03 ([`5cbe304`](https://github.com/sorinirimies/gitkraft/commit/5cbe304832caab7e905f6de04ba059304a0cd941))
+- Nightly cargo update 2026-12-01 ([`da106ff`](https://github.com/sorinirimies/gitkraft/commit/da106ffabdf977528eb6c6ff37c11eea55507381))
+- Nightly cargo update 2026-11-30 ([`6859b03`](https://github.com/sorinirimies/gitkraft/commit/6859b036f543e32883c065f18f55b421a4d97b96))
+- Nightly cargo update 2026-11-29 ([`f7c96be`](https://github.com/sorinirimies/gitkraft/commit/f7c96be0c4e8b956be363717ed3f9a67c1cd499a))
+- Nightly cargo update 2026-11-28 ([`be59ec6`](https://github.com/sorinirimies/gitkraft/commit/be59ec6b819757fdd1adf371ca9a4e71d9128ac3))
+- Nightly cargo update 2026-11-27 ([`448ed9b`](https://github.com/sorinirimies/gitkraft/commit/448ed9b625ac360c2f99c9fb0914ef53ef31948f))
+- Nightly cargo update 2026-11-26 ([`e99bb08`](https://github.com/sorinirimies/gitkraft/commit/e99bb08221a5c707cb9da33e1b9d28745577f779))
+- Nightly cargo update 2026-11-24 ([`af6ce96`](https://github.com/sorinirimies/gitkraft/commit/af6ce968309cfcf889c505d9592f3844b88bf33e))
+- Nightly cargo update 2026-11-24 ([`d887226`](https://github.com/sorinirimies/gitkraft/commit/d8872265385e20dbc5a3949e569f04edd1a9d214))
+- Update cookie/url/rustix for RUSTSEC-2026-0594, -0592, -0486 ([`65343d2`](https://github.com/sorinirimies/gitkraft/commit/65343d23ccab79787b0024299ffe42e4591aa0c1))
+
+### 📦 Build
+
+- Add gitea-microlab remote to scripts and justfile ([`34acae7`](https://github.com/sorinirimies/gitkraft/commit/34acae7d31a16d5c1a618172a4780fced319526c))
+
+### 🔄 CI and release
+
+- Fix workflow parity tests for the Codeberg mirror; deps: serde_json 1.0.157 ([`94c618e`](https://github.com/sorinirimies/gitkraft/commit/94c618ecefea8a66ff14e61bd1ba7c8ebfca1aa3))
+- Skip the Git LFS pre-push check when mirroring to Codeberg ([`7bd39d9`](https://github.com/sorinirimies/gitkraft/commit/7bd39d9318f997e34e9b3eda87723f4ce6ef37d5))
+- Mirror the default branch and tags to Codeberg ([`fa51071`](https://github.com/sorinirimies/gitkraft/commit/fa51071162af24aa6e7b86241e0c3440d8df51e9))
+- Run macOS nightly in macos.yml, not on every push ([`3cf9256`](https://github.com/sorinirimies/gitkraft/commit/3cf9256e39e436ff827782c4a3a665bc05239250))
+- Move the nightly failure notice into scripts/ci/notify_failure.nu ([`a55cc61`](https://github.com/sorinirimies/gitkraft/commit/a55cc613a307b2834f2d8239d7276290281836fa))
+- Open an issue when the nightly fails; fix header comment ([`d6b5909`](https://github.com/sorinirimies/gitkraft/commit/d6b590970f40e0947c614e3113ee5ed1c9d01981))
+- **flatpak:** Build and lint the Flathub manifest after every release; pin nixpkgs with flake.lock ([`659d8cf`](https://github.com/sorinirimies/gitkraft/commit/659d8cf8e68b381b4bee5b6b81cb22bb0e515fc6))
+- Add cargo-udeps to the quality gate and CI ([`3f3458b`](https://github.com/sorinirimies/gitkraft/commit/3f3458b657698cf738593b556e7e9ba22f0bdc48))
+
 ## [1.6.1](https://github.com/sorinirimies/gitkraft/compare/v1.6.0...v1.6.1) — 2026-11-21
 
 ### ✨ Features
