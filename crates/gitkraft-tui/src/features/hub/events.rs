@@ -1132,6 +1132,10 @@ mod tests {
         s.agents = agents_state(&tmp);
         chars(&mut s, "J");
         assert_eq!(s.view, View::Agents);
+        // opening the view lists the tools installed on this machine; `h` would then
+        // cycle through those, so the result would depend on the machine. No list: it
+        // cycles the harness kinds in a fixed order.
+        s.agent_options.clear();
         chars(&mut s, "r");
         assert!(
             s.fresh_notice()
