@@ -317,8 +317,20 @@ jobs:
     env:
       WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
     steps:
-      - name: Open the winget-pkgs pull request
+      # The action fails when the package is not in winget-pkgs yet (the first version is
+      # submitted by hand), which would turn the whole release red: skip with a warning.
+      - uses: actions/checkout@v7
         if: env.WINGET_TOKEN != ''
+      - uses: hustcer/setup-nu@v3
+        if: env.WINGET_TOKEN != ''
+        with:
+          version: "0.116.1"
+      - name: Is the package in winget-pkgs?
+        id: known
+        if: env.WINGET_TOKEN != ''
+        run: nu scripts/ci/winget_known.nu SorinIrimies.GitKraft
+      - name: Open the winget-pkgs pull request
+        if: steps.known.outputs.known == 'true'
         uses: vedantmgoyal9/winget-releaser@v2
         with:
           identifier: SorinIrimies.GitKraft

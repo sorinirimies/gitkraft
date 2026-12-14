@@ -24,12 +24,16 @@ parts:
   # The part installs rustup with its script, not the Ubuntu `rustup` package: that package puts
   # a `cargo` proxy without a toolchain on PATH, and snapcraft's check before the build then
   # fails ("'cargo' failed with error code 1"); a missing cargo is accepted for a rust-deps part.
+  # It installs it in the PULL step: snapcraft pulls every part (and the rust plugin's pull runs
+  # `rustup update stable`) before any part is built, so a build step is too late
+  # ("pull.sh: line 4: rustup: command not found"). The links put it on PATH for the pull script.
   rust-deps:
     plugin: nil
     build-packages:
       - curl
-    override-build: |
+    override-pull: |
       curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+      for t in rustup cargo rustc; do ln -sf "$HOME/.cargo/bin/$t" "/usr/local/bin/$t"; done
   gitkraft:
     after: [rust-deps]
     plugin: rust
