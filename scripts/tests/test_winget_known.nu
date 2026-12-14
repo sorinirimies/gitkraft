@@ -5,7 +5,7 @@ use std/assert
 use runner.nu *
 use ../ci/winget_known.nu [manifest_path]
 
-def "test winget: the manifest folder is the lowercase first letter, then the id's parts" [] {
+def "test winget: the manifest folder is the lowercase first letter, then the parts of the id" [] {
     assert equal (manifest_path "SorinIrimies.GitKraft") "manifests/s/SorinIrimies/GitKraft"
     assert equal (manifest_path "Microsoft.PowerToys") "manifests/m/Microsoft/PowerToys"
 }
