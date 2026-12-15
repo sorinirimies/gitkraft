@@ -157,6 +157,9 @@ pub enum ActionRequest {
     AiPick {
         /// A provider id or a headless harness name.
         who: String,
+        /// Its model; the provider's or harness's own default when empty.
+        #[serde(default)]
+        model: String,
     },
     /// Sign in with a device code: `github` or `copilot`.
     SignIn {
@@ -569,17 +572,20 @@ pub async fn perform_to(
     session: &Session,
     req: ActionRequest,
 ) -> Result<(String, Option<String>), String> {
-    if let ActionRequest::AiPick { who } = &req {
+    if let ActionRequest::AiPick { who, model } = &req {
         if session.is_demo() {
             return Err("the demo is read-only".into());
         }
         let mut choice = gitkraft_hub::ai::AiChoice::load();
         if let Some(p) = gitkraft_hub::ai::Preset::ALL.iter().find(|p| p.id == who) {
             choice.pick_preset(p);
+            if !model.trim().is_empty() {
+                choice.set_model(p, model.trim());
+            }
         } else if let Some(h) = gitkraft_hub::agent_watch::HarnessKind::parse(who)
             .filter(|h| h.headless() && *h != gitkraft_hub::agent_watch::HarnessKind::Builtin)
         {
-            choice.pick_harness(h.name(), None);
+            choice.pick_harness(h.name(), Some(model.clone()));
         } else {
             return Err(format!("unknown choice '{who}'"));
         }

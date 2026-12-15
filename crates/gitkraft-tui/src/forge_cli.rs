@@ -99,6 +99,14 @@ pub enum Cmd {
         /// A provider id: anthropic, openai, openrouter, groq, mistral, deepseek, gemini, github, ollama...
         provider: String,
     },
+    /// Show who answers the AI features (✓ = set up), or choose: a provider id, `pi`, `copilot`.
+    Ai {
+        /// A provider id or a harness name; none: list the choices.
+        who: Option<String>,
+        /// The model to use with it (its own default when left out).
+        #[arg(long)]
+        model: Option<String>,
+    },
     /// Sign in to GitHub Copilot with a device code (opens github.com, no key to paste).
     AiLogin,
     /// Draft a commit message for what is staged, in the project's style (`.gitkraft/ai.toml`).

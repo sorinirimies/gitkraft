@@ -70,6 +70,7 @@ fn run_command(cmd: Cmd) -> anyhow::Result<()> {
         )),
         Cmd::AiKey { provider } => print(ai_key(&provider)),
         Cmd::AiLogin => print(ai_login()),
+        Cmd::Ai { who, model } => print(ai_pick(who.as_deref(), model)),
         Cmd::Completions { shell } => {
             print!("{}", gitkraft_tui::forge_cli::completions(shell));
             Ok(())
@@ -105,6 +106,56 @@ fn ai_key(provider: &str) -> anyhow::Result<String> {
     ))
 }
 
+/// Lists who can answer the AI features, or picks one.
+fn ai_pick(who: Option<&str>, model: Option<String>) -> anyhow::Result<String> {
+    use gitkraft_hub::agent_watch::HarnessKind;
+    use gitkraft_hub::ai::{AiChoice, Preset};
+    use gitkraft_hub::assistant::{Agent, catalog};
+    let Some(who) = who else {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let found = rt.block_on(async {
+            let Ok(http) = gitkraft_platforms::ReqwestClient::new() else {
+                return Vec::new();
+            };
+            gitkraft_hub::ai::discover(gitkraft_platforms::DynClient::new(http)).await
+        });
+        let choice = AiChoice::load();
+        let now = choice
+            .harness
+            .clone()
+            .or(choice.provider.clone())
+            .unwrap_or_default();
+        let mut out = String::new();
+        for i in catalog(Some(&found), true) {
+            let id = match i.agent {
+                Agent::Provider(p) => p.id.to_string(),
+                Agent::Harness(h) => h.name().to_string(),
+            };
+            let mark = if id == now { "*" } else { " " };
+            out.push_str(&format!("{mark} {id:<12} {i}\n"));
+        }
+        out.push_str("\nchoose: gitkraft-tui ai <id> [--model M]   (* = chosen)\n");
+        return Ok(out);
+    };
+    let mut choice = AiChoice::load();
+    if let Some(p) = Preset::parse(who) {
+        choice.pick_preset(&p);
+        if let Some(m) = model.filter(|m| !m.trim().is_empty()) {
+            choice.set_model(&p, &m);
+        }
+    } else if let Some(h) =
+        HarnessKind::parse(who).filter(|h| h.headless() && *h != HarnessKind::Builtin)
+    {
+        choice.pick_harness(h.name(), model);
+    } else {
+        anyhow::bail!("unknown `{who}`: run `gitkraft-tui ai` to see the choices");
+    }
+    choice.save().map_err(|e| anyhow::anyhow!(e))?;
+    Ok(format!("AI drafts now use {who}\n"))
+}
+
 /// GitHub Copilot sign-in: shows the code, waits for the approval, files the token in the keyring.
 fn ai_login() -> anyhow::Result<String> {
     use gitkraft_hub::copilot::{self, Poll};
@@ -114,14 +165,22 @@ fn ai_login() -> anyhow::Result<String> {
     rt.block_on(async {
         let http = gitkraft_platforms::ReqwestClient::new().map_err(|e| anyhow::anyhow!(e))?;
         let client = gitkraft_platforms::DynClient::new(http);
-        let d = copilot::start(&client).await.map_err(|e| anyhow::anyhow!(e))?;
-        eprintln!("Open {} and enter the code: {}", d.verification_uri, d.user_code);
+        let d = copilot::start(&client)
+            .await
+            .map_err(|e| anyhow::anyhow!(e))?;
+        eprintln!(
+            "Open {} and enter the code: {}",
+            d.verification_uri, d.user_code
+        );
         let _ = gitkraft_hub::browser::open(&d.verification_uri);
         let mut every = d.interval;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(d.expires_in);
         while std::time::Instant::now() < deadline {
             tokio::time::sleep(std::time::Duration::from_secs(every)).await;
-            match copilot::poll(&client, &d.device_code).await.map_err(|e| anyhow::anyhow!(e))? {
+            match copilot::poll(&client, &d.device_code)
+                .await
+                .map_err(|e| anyhow::anyhow!(e))?
+            {
                 Poll::Pending => {}
                 Poll::SlowDown(n) => every = n.max(every + 5),
                 Poll::Done(token) => {
@@ -129,7 +188,10 @@ fn ai_login() -> anyhow::Result<String> {
                         .ok_or_else(|| anyhow::anyhow!("no copilot preset"))?
                         .save_key(&token)
                         .map_err(|e| anyhow::anyhow!(e))?;
-                    return Ok("signed in to GitHub Copilot; pick it as the provider in the GUI, or set GITKRAFT_AI_BASE_URL=https://api.individual.githubcopilot.com\n".to_string());
+                    return Ok(
+                        "signed in to GitHub Copilot; now run `gitkraft-tui ai copilot`\n"
+                            .to_string(),
+                    );
                 }
             }
         }

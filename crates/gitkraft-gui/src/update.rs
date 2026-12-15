@@ -179,6 +179,10 @@ impl GitKraft {
 
             // ── Tabs ──────────────────────────────────────────────────────
             Message::SwitchTab(index) => {
+                // Branch and stash filters belong to the repository on screen.
+                self.branch_filter.clear();
+                self.stash_filter.clear();
+                self.branch_sheet_open = false;
                 let index = *index;
                 if index < self.tabs.len() {
                     self.active_tab = index;
@@ -1646,6 +1650,7 @@ impl GitKraft {
                 // Also dismiss context menu and search overlay on Escape.
                 tab.context_menu = None;
                 self.show_about = false;
+                self.branch_sheet_open = false;
                 if self.search_visible {
                     self.search_visible = false;
                     self.search_query = String::new();

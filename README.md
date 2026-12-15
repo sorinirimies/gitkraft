@@ -318,6 +318,37 @@ gitkraft-tui agents edit oss --forks false --inbox false --clear-globs --include
 `edit` changes only what it is given; `--forks`, `--archived`, `--inbox` and `--system` take `true` or
 `false` (bare means true), and `--clear-globs` forgets the include and exclude lists first.
 
+### AI: who answers, and how you sign in
+
+Commit drafts, PR summaries, CI explanations, triage and routines all use **one choice** of who
+answers. It is the same list in the GUI commit box, the web **Sign in** page, the TUI
+(`gitkraft-tui ai`) and a routine's "Runs on" picker; `✓` marks what is set up.
+
+| Entry | Set up by |
+|---|---|
+| Anthropic, OpenAI, OpenRouter, Groq, Mistral, DeepSeek, Gemini, GitHub Models | a key: `pbpaste \| gitkraft-tui ai-key <id>`, or paste it in the GUI (stored in the system keyring, one per provider) |
+| GitHub Copilot | **Sign in**: a device code, no key to paste (`gitkraft-tui ai-login`, the GUI button, the web Sign in page) |
+| Ollama, LM Studio, vLLM | nothing: a server on this machine is found by itself |
+| `pi`, GitHub Copilot CLI | installed on the `PATH`; run headless, with their own model |
+| VS Code, Zed | routines only: they open the editor with the prompt, no answer comes back |
+
+GitKraft keeps its own logins: it never reads `pi`'s or Copilot's credentials. Each provider
+remembers its default model. Models are listed from the provider itself, and only when it is set up.
+
+The commit draft is an agent: it reads your repository with read-only tools (no writes, no commands)
+before it answers. PR summaries and CI explanations get the PR diff or the log in the prompt, because
+there is no local checkout to browse.
+
+**Sign in to GitHub** (hub): the GUI button, `U` in the TUI hub, or the web Sign in page. A code is
+shown, you approve it on github.com, and the token goes to the keyring. Without your own OAuth app
+(`accounts.toml` or `GITKRAFT_OAUTH_CLIENT_ID`) the GitHub CLI's public client id is used.
+
+### Branches: a sheet and a search
+
+`B` in the TUI, the branch chip at the bottom right in the GUI and web: a sheet to search and check
+out a branch (remote ones too, `Tab`/the chevron expands it), `Esc` closes it. `/` in the Branches
+or Stash pane filters the list as you type.
+
 ### MCP server: your forges for an AI assistant
 
 `gitkraft-mcp` speaks the [Model Context Protocol](https://modelcontextprotocol.io) on stdio and gives an

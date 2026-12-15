@@ -1596,6 +1596,10 @@ async fn account_page(cx: &Cx) -> Result<impl View> {
         .clone()
         .or_else(|| choice.provider.clone())
         .unwrap_or_default();
+    let model_now = choice.harness.as_ref().map_or_else(
+        || choice.model.clone().unwrap_or_default(),
+        |_| choice.harness_model.clone().unwrap_or_default(),
+    );
     let ai_items: Vec<(String, String)> = tokio::task::spawn_blocking(|| {
         gitkraft_hub::assistant::catalog(None, true)
             .into_iter()
@@ -1634,9 +1638,11 @@ async fn account_page(cx: &Cx) -> Result<impl View> {
             <h2>"What answers the AI drafts"</h2>
             <div class="meta">"✓ = set up here: a key, a sign-in, or an agent harness on the PATH. Commit drafts, pull request summaries and CI explanations use it."</div>
             <div class="bar">
-                <select id="ai-who" data-v=(now) onchange="act({action:'ai_pick',who:this.value})">
+                <select id="ai-who" data-v=(now)>
                     for (id, label) in ai_items { <option value=(id)>(label)</option> }
                 </select>
+                <input id="ai-model" placeholder="model (empty: its default)" value=(model_now)/>
+                <button onclick="act({action:'ai_pick',who:document.getElementById('ai-who').value,model:document.getElementById('ai-model').value})">"Use"</button>
             </div>
             (Unescaped::new_unchecked(refresh.to_string()))
         )
