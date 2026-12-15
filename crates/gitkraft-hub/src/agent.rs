@@ -157,9 +157,15 @@ fn open(repo: &Path) -> Result<git2::Repository, String> {
 /// A repository-relative path that stays inside the repository.
 fn clean(rel: &str) -> Result<PathBuf, String> {
     let p = Path::new(rel.trim_start_matches("./"));
+    // `has_root` also catches `/etc/passwd` on Windows, where it is not `is_absolute`.
     if p.is_absolute()
-        || p.components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
+        || p.has_root()
+        || p.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir | std::path::Component::Prefix(_)
+            )
+        })
     {
         return Err("paths are relative to the repository root and stay inside it".into());
     }
