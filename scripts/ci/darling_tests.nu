@@ -22,6 +22,15 @@ export def test_executables [lines: list<string>]: nothing -> list<string> {
     | sort
 }
 
+# Cargo emits rendered rustc diagnostics on JSON stdout, not stderr.
+export def compiler_diagnostics [lines: list<string>]: nothing -> list<string> {
+    $lines
+    | where {|l| $l starts-with "{" }
+    | each {|l| $l | from json }
+    | where {|m| $m.reason? == "compiler-message" and $m.message?.rendered? != null }
+    | get message.rendered
+}
+
 # Counts the results ({ exe, code }) that passed (code 0) and failed.
 export def summarize [results: list]: nothing -> record<passed: int, failed: int> {
     let passed = $results | where code == 0 | length
@@ -57,13 +66,16 @@ def "main install" [--tag: string = "latest"] {
 def "main build" [--target: string = "x86_64-apple-darwin", --package: string = ""] {
     let scope = if ($package | is-empty) {
         # No --all-features: platforms/desktop pulls native macOS notifications.
-        # GUI (gitkraft) needs AppKit/Metal; TUI and web enable desktop too.
-        [-p gitkraft-settings -p gitkraft-core -p gitkraft-platforms -p gitkraft-ci -p gitkraft-hub -p gitkraft-mcp]
+        # GUI needs AppKit/Metal; TUI and web enable desktop too. Core, hub and MCP
+        # pull git2/vendored OpenSSL, whose Darwin build needs CommonCrypto headers
+        # unavailable to Zig on Linux. Native macOS CI still tests all crates.
+        [-p gitkraft-settings -p gitkraft-platforms -p gitkraft-ci]
     } else {
         ["-p" $package]
     }
     let r = ^cargo zigbuild --target $target --tests --message-format=json ...$scope | complete
     if $r.exit_code != 0 {
+        compiler_diagnostics ($r.stdout | lines) | each {|d| print -e $d }
         print -e $r.stderr
         error make --unspanned { msg: $"cargo zigbuild failed with exit code ($r.exit_code)" }
     }

@@ -1,5 +1,5 @@
 use std/assert
-use ../ci/darling_tests.nu [test_executables summarize skip_args binary_skipped run_one host_mapping]
+use ../ci/darling_tests.nu [test_executables compiler_diagnostics summarize skip_args binary_skipped run_one host_mapping]
 use runner.nu run-tests
 
 def artifact [exe: any, test: bool] {
@@ -33,6 +33,12 @@ def "test darling tests: dedupes and sorts" [] {
 
 def "test darling tests: empty input gives no executables" [] {
     assert equal (test_executables []) []
+}
+
+def "test darling tests: compiler diagnostics retain rendered errors" [] {
+    let msg = { reason: "compiler-message", message: { rendered: "error: settings failed" } } | to json -r
+    let no_render = { reason: "compiler-message", message: { rendered: null } } | to json -r
+    assert equal (compiler_diagnostics ["noise" $msg $no_render (artifact "/t/a" true)]) ["error: settings failed"]
 }
 
 def "test darling tests: summarize counts passed and failed" [] {
@@ -115,7 +121,7 @@ def "test darling tests: build-to-file records failures and forwards package" []
     let cargo = $dir | path join cargo
     r##'#!/bin/sh
 printf '%s\n' "$*" > "$FAKE_ARGS"
-if [ "$FAKE_FAIL" = 1 ]; then echo fake-build-error >&2; exit 42; fi
+if [ "$FAKE_FAIL" = 1 ]; then echo '{"reason":"compiler-message","message":{"rendered":"rustc diagnostic"}}'; echo fake-build-error >&2; exit 42; fi
 printf '%s\n' '{"reason":"compiler-artifact","profile":{"test":true},"executable":"/tmp/test-executable"}'
 '## | save -f $cargo
     chmod +x $cargo
@@ -133,7 +139,14 @@ printf '%s\n' '{"reason":"compiler-artifact","profile":{"test":true},"executable
         ^nu $script build-to-file --dir $output | complete
     }
     assert ($fail.exit_code != 0)
+    # Regression: the default Darwin scope must not pull git2/vendored OpenSSL.
+    let default_args = open --raw $args | str trim
+    assert ($default_args | str contains '-p gitkraft-settings -p gitkraft-platforms -p gitkraft-ci')
+    assert (not ($default_args | str contains '-p gitkraft-core'))
+    assert (not ($default_args | str contains '-p gitkraft-hub'))
+    assert (not ($default_args | str contains '-p gitkraft-mcp'))
     assert ((open --raw ($output | path join build-errors.log)) | str contains 'fake-build-error')
+    assert ((open --raw ($output | path join build-errors.log)) | str contains 'rustc diagnostic')
     assert ((open --raw ($output | path join executables.txt)) | str trim | is-empty)
     rm -rf $dir
 }
