@@ -5,7 +5,9 @@ Run `just check-all` for the local quality gate and `nu scripts/tests/run_all.nu
 GitHub CI's `test-darling` cross-compiles the default-feature tests for `gitkraft-settings`,
 `gitkraft-platforms`, and `gitkraft-ci` to `x86_64-apple-darwin` with cargo-zigbuild, then
 runs the binaries single-threaded under [Darling](https://github.com/darlinghq/darling) on
-Ubuntu 24.04. `gitkraft-core`, `gitkraft-hub`, and `gitkraft-mcp` pull in git2's vendored
+Ubuntu 24.04. The build looks for macOS frameworks in Darling's installed framework directory;
+`gitkraft-settings` needs CoreFoundation through Chrono's time-zone support. `gitkraft-core`,
+`gitkraft-hub`, and `gitkraft-mcp` pull in git2's vendored
 OpenSSL, whose Darwin build needs CommonCrypto headers unavailable to Zig on Linux. The iced
 GUI (`gitkraft`) requires AppKit and Metal, which Darling does not support. The TUI and web
 front ends also activate desktop notification dependencies and depend on core. These crates

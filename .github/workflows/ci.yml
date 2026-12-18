@@ -96,6 +96,8 @@ jobs:
       - name: Map workspace into Darling
         run: nu scripts/ci/darling_tests.nu map-host-path
       - name: Cross-compile macOS tests
+        env:
+          CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS: "-L framework=/usr/libexec/darling/System/Library/Frameworks"
         run: nu scripts/ci/darling_tests.nu build-to-file
       - name: Smoke test Darling
         timeout-minutes: 3
