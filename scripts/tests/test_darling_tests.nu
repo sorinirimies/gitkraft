@@ -149,7 +149,9 @@ printf '%s\n' '{"reason":"compiler-artifact","profile":{"test":true},"executable
     assert ($fail.exit_code != 0)
     # Regression: the default Darwin scope must not pull git2/vendored OpenSSL.
     let default_args = open --raw $args | str trim
-    assert ($default_args | str contains '-p gitkraft-settings -p gitkraft-platforms -p gitkraft-ci')
+    assert ($default_args | str ends-with '-p gitkraft-settings')
+    assert (not ($default_args | str contains '-p gitkraft-platforms'))
+    assert (not ($default_args | str contains '-p gitkraft-ci'))
     assert (not ($default_args | str contains '-p gitkraft-core'))
     assert (not ($default_args | str contains '-p gitkraft-hub'))
     assert (not ($default_args | str contains '-p gitkraft-mcp'))

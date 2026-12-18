@@ -85,11 +85,11 @@ def "main install-sdk" [--dir: path = ".darling-sdk"] {
 
 def "main build" [--target: string = "x86_64-apple-darwin", --package: string = ""] {
     let scope = if ($package | is-empty) {
-        # No --all-features: platforms/desktop pulls native macOS notifications.
-        # GUI needs AppKit/Metal; TUI and web enable desktop too. Core, hub and MCP
-        # pull git2/vendored OpenSSL, whose Darwin build needs CommonCrypto headers
-        # unavailable to Zig on Linux. Native macOS CI still tests all crates.
-        [-p gitkraft-settings -p gitkraft-platforms -p gitkraft-ci]
+        # Core, hub and MCP pull git2/vendored OpenSSL, whose Darwin build initially
+        # lacked CommonCrypto headers. Platforms and CI link Security via reqwest;
+        # Zig 0.14.1 segfaults linking them even with SDK stubs. GUI needs AppKit/
+        # Metal; TUI and web enable desktop. Native macOS CI still tests all crates.
+        [-p gitkraft-settings]
     } else {
         ["-p" $package]
     }
