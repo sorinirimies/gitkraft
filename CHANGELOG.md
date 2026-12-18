@@ -4,6 +4,38 @@ All notable changes to this project are documented here. It is generated from
 [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org) — do not edit it by hand.
 
+## [1.6.3](https://github.com/sorinirimies/gitkraft/compare/v1.6.2...v1.6.3) — 2026-12-18
+
+### ✨ Features
+
+- TUI 'ai' picker, web model box, branch sheet Esc and per-repo filters, docs for AI and branch sheet ([`5f6394e`](https://github.com/sorinirimies/gitkraft/commit/5f6394ee28a5efcd00d0c519d9836681e72771d2))
+
+### 🐛 Bug fixes
+
+- **hub:** Agent paths with a root are rejected on Windows too ([`c11c7bd`](https://github.com/sorinirimies/gitkraft/commit/c11c7bdc730ecfc8595227490ccb0444f5c931db))
+- **release:** Install rustup in the snap's pull step; skip winget with a warning until the first version is in winget-pkgs ([`b7ed9e3`](https://github.com/sorinirimies/gitkraft/commit/b7ed9e39fefac9215f25337c7ed7b88a5ed82356))
+
+### ⚡ Performance
+
+- **hub:** Cache wiki page sort keys ([`6e15ee6`](https://github.com/sorinirimies/gitkraft/commit/6e15ee6e9156a99911f1d473ce70723563dc5e86))
+
+### 🧪 Tests
+
+- Fix nightly clippy warnings ([`58d0b2a`](https://github.com/sorinirimies/gitkraft/commit/58d0b2a22678a859ab5c37f21f871658161cd73d))
+- Winget_known test name without an apostrophe ([`e377d00`](https://github.com/sorinirimies/gitkraft/commit/e377d003580dad9b3b24cb27f559de5639517cfa))
+
+### 📦 Dependencies
+
+- Nightly cargo update 2026-12-18 ([`bacfe8c`](https://github.com/sorinirimies/gitkraft/commit/bacfe8c764af6ff0fd5ed21a3d7b2b9019c370c6))
+- Nightly cargo update 2026-12-17 ([`8ae0d52`](https://github.com/sorinirimies/gitkraft/commit/8ae0d52fef13140d61f5f17fb1f86d655048e48f))
+- Nightly cargo update 2026-12-16 ([`8093d67`](https://github.com/sorinirimies/gitkraft/commit/8093d6726a81289240507f12070dd4145b9f3b7b))
+- Nightly cargo update 2026-12-15 ([`794c385`](https://github.com/sorinirimies/gitkraft/commit/794c385a109b4515c1f7f7a4ac26adca590fa7cc))
+- Nightly cargo update 2026-12-14 ([`a806957`](https://github.com/sorinirimies/gitkraft/commit/a8069575916a2a5e3e8c42546ffee798a2b39c94))
+
+### 🔄 CI and release
+
+- **secrets:** Allow-list fake token in agent redaction test ([`26f2c59`](https://github.com/sorinirimies/gitkraft/commit/26f2c5920715dd9ad5bd78ee38d46dbd957ae25e))
+
 ## [1.6.2](https://github.com/sorinirimies/gitkraft/compare/v1.6.1...v1.6.2) — 2026-12-14
 
 ### ✨ Features

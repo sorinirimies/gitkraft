@@ -2120,7 +2120,7 @@ dependencies = [
 
 [[package]]
 name = "gitkraft"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "chrono",
  "dirs 7.0.0",
@@ -2150,7 +2150,7 @@ dependencies = [
 
 [[package]]
 name = "gitkraft-ci"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2163,7 +2163,7 @@ dependencies = [
 
 [[package]]
 name = "gitkraft-core"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2178,7 +2178,7 @@ dependencies = [
 
 [[package]]
 name = "gitkraft-hub"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2198,7 +2198,7 @@ dependencies = [
 
 [[package]]
 name = "gitkraft-mcp"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2216,7 +2216,7 @@ dependencies = [
 
 [[package]]
 name = "gitkraft-platforms"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2234,7 +2234,7 @@ dependencies = [
 
 [[package]]
 name = "gitkraft-settings"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2250,7 +2250,7 @@ dependencies = [
 
 [[package]]
 name = "gitkraft-tui"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2283,7 +2283,7 @@ dependencies = [
 
 [[package]]
 name = "gitkraft-web"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "anyhow",
  "chrono",
