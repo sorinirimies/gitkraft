@@ -122,7 +122,7 @@ mod tests {
     fn host_specific_variable_comes_first() {
         let names = env_var_names(PlatformKind::Gitea, "codeberg.org");
         assert_eq!(names[0], "GITKRAFT_TOKEN_CODEBERG_ORG");
-        assert!(names.contains(&"CODEBERG_TOKEN".to_string()));
+        assert!(names.iter().any(|name| name == "CODEBERG_TOKEN"));
         assert_eq!(
             env_var_names(PlatformKind::GitLab, "git-lab.example.com")[0],
             "GITKRAFT_TOKEN_GIT_LAB_EXAMPLE_COM"

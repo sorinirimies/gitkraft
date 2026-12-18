@@ -217,7 +217,11 @@ mod tests {
             linux_lookup_args("h"),
             ["lookup", "service", "gitkraft", "host", "h"]
         );
-        assert!(linux_store_args("h").contains(&"gitkraft token for h".to_string()));
+        assert!(
+            linux_store_args("h")
+                .iter()
+                .any(|arg| arg == "gitkraft token for h")
+        );
         assert_eq!(linux_clear_args("h")[0], "clear");
     }
 

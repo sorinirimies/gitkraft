@@ -116,11 +116,15 @@ fn bad_arguments_are_a_usage_error() {
 fn read_only_by_default_and_write_tools_appear_with_the_flag() {
     let ro = names(&session(&[], &[list()])[0]);
     assert!(
-        ro.contains(&"ci_runs".to_string()) && !ro.contains(&"merge_pull_request".to_string()),
+        ro.iter().any(|item| item == "ci_runs")
+            && !ro.iter().any(|item| item == "merge_pull_request"),
         "{ro:?}"
     );
     let rw = names(&session(&["--write"], &[list()])[0]);
-    assert!(rw.contains(&"merge_pull_request".to_string()) && rw.contains(&"ci_runs".to_string()));
+    assert!(
+        rw.iter().any(|item| item == "merge_pull_request")
+            && rw.iter().any(|item| item == "ci_runs")
+    );
     assert!(rw.len() > ro.len());
 }
 

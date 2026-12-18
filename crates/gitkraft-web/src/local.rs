@@ -743,8 +743,8 @@ mod tests {
             .into_iter()
             .map(|b| b.name)
             .collect();
-        assert!(names.contains(&"feature-2".to_string()), "{names:?}");
-        assert!(!names.contains(&"feature".to_string()));
+        assert!(names.iter().any(|item| item == "feature-2"), "{names:?}");
+        assert!(!names.iter().any(|item| item == "feature"));
         assert!(
             run(
                 p,

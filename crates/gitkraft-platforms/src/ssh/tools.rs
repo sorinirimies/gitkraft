@@ -188,6 +188,67 @@ impl SshTools for SystemSsh {
     }
 }
 
+/// A fake for tests (here and in the front-ends): writes a made-up key pair, records what was asked.
+#[derive(Debug, Clone, Default)]
+pub struct FakeSsh {
+    /// Keys the fake agent holds.
+    pub agent: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    /// What `probe` answers.
+    pub probe_result: Option<Probe>,
+    /// Make `add_to_agent` fail with this.
+    pub agent_error: Option<String>,
+    /// Calls made, in order: `generate <path>`, `add <path>`, `probe <host>`.
+    pub calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+/// A valid-looking public key line.
+pub const FAKE_PUBLIC_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ0r5GmJcQGHlZ4gkUXZv9m+i1m8c4pQXnTQ4v8nY2ka";
+
+impl FakeSsh {
+    fn note(&self, call: String) {
+        if let Ok(mut c) = self.calls.lock() {
+            c.push(call);
+        }
+    }
+
+    /// The calls so far.
+    pub fn calls(&self) -> Vec<String> {
+        self.calls.lock().map(|c| c.clone()).unwrap_or_default()
+    }
+}
+
+impl SshTools for FakeSsh {
+    fn generate(&self, path: &Path, comment: &str, _interactive: bool) -> Result<(), String> {
+        self.note(format!("generate {}", path.display()));
+        std::fs::write(path, "PRIVATE").map_err(|e| e.to_string())?;
+        std::fs::write(
+            path.with_extension("pub"),
+            format!("{FAKE_PUBLIC_KEY} {comment}\n"),
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    fn agent_keys(&self) -> Vec<String> {
+        self.agent.lock().map(|a| a.clone()).unwrap_or_default()
+    }
+
+    fn add_to_agent(&self, path: &Path) -> Result<(), String> {
+        self.note(format!("add {}", path.display()));
+        match &self.agent_error {
+            Some(e) => Err(e.clone()),
+            None => Ok(()),
+        }
+    }
+
+    fn probe(&self, host: &str) -> Probe {
+        self.note(format!("probe {host}"));
+        self.probe_result.clone().unwrap_or(Probe::Authenticated {
+            user: Some("me".into()),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -259,66 +320,5 @@ mod tests {
             Probe::Unreachable
         );
         assert_eq!(interpret_probe("  weird \n"), Probe::Other("weird".into()));
-    }
-}
-
-/// A fake for tests (here and in the front-ends): writes a made-up key pair, records what was asked.
-#[derive(Debug, Clone, Default)]
-pub struct FakeSsh {
-    /// Keys the fake agent holds.
-    pub agent: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-    /// What `probe` answers.
-    pub probe_result: Option<Probe>,
-    /// Make `add_to_agent` fail with this.
-    pub agent_error: Option<String>,
-    /// Calls made, in order: `generate <path>`, `add <path>`, `probe <host>`.
-    pub calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-}
-
-/// A valid-looking public key line.
-pub const FAKE_PUBLIC_KEY: &str =
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ0r5GmJcQGHlZ4gkUXZv9m+i1m8c4pQXnTQ4v8nY2ka";
-
-impl FakeSsh {
-    fn note(&self, call: String) {
-        if let Ok(mut c) = self.calls.lock() {
-            c.push(call);
-        }
-    }
-
-    /// The calls so far.
-    pub fn calls(&self) -> Vec<String> {
-        self.calls.lock().map(|c| c.clone()).unwrap_or_default()
-    }
-}
-
-impl SshTools for FakeSsh {
-    fn generate(&self, path: &Path, comment: &str, _interactive: bool) -> Result<(), String> {
-        self.note(format!("generate {}", path.display()));
-        std::fs::write(path, "PRIVATE").map_err(|e| e.to_string())?;
-        std::fs::write(
-            path.with_extension("pub"),
-            format!("{FAKE_PUBLIC_KEY} {comment}\n"),
-        )
-        .map_err(|e| e.to_string())
-    }
-
-    fn agent_keys(&self) -> Vec<String> {
-        self.agent.lock().map(|a| a.clone()).unwrap_or_default()
-    }
-
-    fn add_to_agent(&self, path: &Path) -> Result<(), String> {
-        self.note(format!("add {}", path.display()));
-        match &self.agent_error {
-            Some(e) => Err(e.clone()),
-            None => Ok(()),
-        }
-    }
-
-    fn probe(&self, host: &str) -> Probe {
-        self.note(format!("probe {host}"));
-        self.probe_result.clone().unwrap_or(Probe::Authenticated {
-            user: Some("me".into()),
-        })
     }
 }
