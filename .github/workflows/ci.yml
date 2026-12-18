@@ -101,7 +101,7 @@ jobs:
         run: nu scripts/ci/darling_tests.nu install-sdk
       - name: Cross-compile macOS tests
         env:
-          SDKROOT: ${{ github.workspace }}/.darling-sdk/MacOSX11.3.sdk
+          CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS: -L framework=${{ github.workspace }}/.darling-sdk/MacOSX11.3.sdk/System/Library/Frameworks -L native=${{ github.workspace }}/.darling-sdk/MacOSX11.3.sdk/usr/lib
         run: nu scripts/ci/darling_tests.nu build-to-file
       - name: Smoke test Darling
         timeout-minutes: 3
