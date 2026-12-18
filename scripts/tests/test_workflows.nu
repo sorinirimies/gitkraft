@@ -152,7 +152,8 @@ def "test workflows: darling uses noble and native macOS stays nightly" [] {
     let commands = $darling.steps | get -o run | compact | str join "\n"
     assert ($commands | str contains "darling_tests.nu build-to-file")
     let build = $darling.steps | where {|s| ($s.run? | default "") == "nu scripts/ci/darling_tests.nu build-to-file" } | first
-    assert equal $build.env.CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS "-L framework=/usr/libexec/darling/System/Library/Frameworks"
+    assert ($commands | str contains "darling_tests.nu install-sdk")
+    assert equal $build.env.SDKROOT '${{ github.workspace }}/.darling-sdk/MacOSX11.3.sdk'
     assert ($commands | str contains "darling_tests.nu run-list")
     assert not ($commands | str contains "--allow-fail")
     let macos = open (root | path join .github workflows macos.yml)

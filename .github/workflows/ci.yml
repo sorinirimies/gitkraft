@@ -95,9 +95,13 @@ jobs:
         run: nu scripts/ci/darling_tests.nu install
       - name: Map workspace into Darling
         run: nu scripts/ci/darling_tests.nu map-host-path
+      - name: Install macOS SDK link stubs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: nu scripts/ci/darling_tests.nu install-sdk
       - name: Cross-compile macOS tests
         env:
-          CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS: "-L framework=/usr/libexec/darling/System/Library/Frameworks"
+          SDKROOT: ${{ github.workspace }}/.darling-sdk/MacOSX11.3.sdk
         run: nu scripts/ci/darling_tests.nu build-to-file
       - name: Smoke test Darling
         timeout-minutes: 3

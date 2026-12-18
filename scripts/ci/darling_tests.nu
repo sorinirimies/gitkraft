@@ -10,6 +10,12 @@
 # Darling mounts the host filesystem under /Volumes/SystemRoot; `darling <abs path>` runs a binary.
 # --allow-fail is the trial mode: the table is printed but the exit code is always 0.
 
+# Verify downloaded SDK before extraction; do not trust a moving release asset.
+export def verify_sha256 [file: path, expected: string] {
+    let actual = open --raw $file | hash sha256
+    if $actual != $expected { error make --unspanned { msg: $"SDK SHA-256 mismatch: ($actual)" } }
+}
+
 # The test executables cargo reports for a --message-format=json run: compiler-artifact
 # messages of the test profile with an executable. Deduplicated and sorted.
 export def test_executables [lines: list<string>]: nothing -> list<string> {
@@ -61,6 +67,20 @@ def "main install" [--tag: string = "latest"] {
         error make --unspanned { msg: $"darling is not usable after install: ($v.stderr | str trim)" }
     }
     print ($v.stdout | str trim)
+}
+
+# Zig needs framework link stubs; Darling's Mach-O frameworks crash Zig's linker.
+def "main install-sdk" [--dir: path = ".darling-sdk"] {
+    let dir = $dir | path expand
+    mkdir $dir
+    let archive = $dir | path join MacOSX11.3.sdk.tar.xz
+    ^gh release download 11.3 -R joseluisq/macosx-sdks --pattern MacOSX11.3.sdk.tar.xz --dir $dir --clobber
+    verify_sha256 $archive 9adc1373d3879e1973d28ad9f17c9051b02931674a3ec2a2498128989ece2cb1
+    ^tar -xf $archive -C $dir
+    rm $archive
+    if not (($dir | path join MacOSX11.3.sdk System Library Frameworks CoreFoundation.framework CoreFoundation.tbd) | path exists) {
+        error make --unspanned { msg: "SDK is missing CoreFoundation link stub" }
+    }
 }
 
 def "main build" [--target: string = "x86_64-apple-darwin", --package: string = ""] {
