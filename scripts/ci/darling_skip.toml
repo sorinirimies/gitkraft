@@ -1,0 +1,4 @@
+# Darling-only failures. Native macOS runs the full test suite. Each [[skip]]
+# must name a libtest substring and explain why it fails under Darling. A whole
+# binary can be skipped with [[skip_binary]], its unhashed name and a reason.
+# Start empty; add entries only after demonstrating a Darling-specific failure.

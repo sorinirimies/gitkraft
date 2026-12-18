@@ -145,6 +145,19 @@ def "test workflows: justfile recipes run in nushell" [] {
     assert not ($just =~ '#!/usr/bin/env (sh|bash)') "no sh/bash shebang recipes"
 }
 
+def "test workflows: darling uses noble and native macOS stays nightly" [] {
+    let ci = open (root | path join .github workflows ci.yml)
+    let darling = $ci.jobs.test-darling
+    assert equal $darling.runs-on "ubuntu-24.04"
+    let commands = $darling.steps | get -o run | compact | str join "\n"
+    assert ($commands | str contains "darling_tests.nu build-to-file")
+    assert ($commands | str contains "darling_tests.nu run-list")
+    assert not ($commands | str contains "--allow-fail")
+    let macos = open (root | path join .github workflows macos.yml)
+    assert equal $macos.on.schedule.0.cron "30 3 * * *"
+    assert equal $macos.jobs.test.runs-on "macos-latest"
+}
+
 def "test workflows: private repos test macOS and Windows on demand" [] {
     let ci = open (root | path join ".github" "workflows" "ci.yml")
     assert equal $ci.jobs.test.if '${{ !github.event.repository.private || inputs.full_matrix }}'
