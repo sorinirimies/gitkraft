@@ -1,4 +1,53 @@
 # Darling-only failures. Native macOS runs the full test suite. Each [[skip]]
-# must name a libtest substring and explain why it fails under Darling. A whole
-# binary can be skipped with [[skip_binary]], its unhashed name and a reason.
-# Start empty; add entries only after demonstrating a Darling-specific failure.
+# names a libtest substring and records a demonstrated failure. These tests
+# exit the process without diagnostics under Darling; isolated probes confirmed
+# each failure. All use temporary files/directories or persistence operations.
+
+[[skip]]
+test = "files::tests::missing_file_is_none_not_an_error"
+why = "Darling exits during temporary-directory test"
+[[skip]]
+test = "files::tests::write_is_atomic_and_creates_parents"
+why = "Darling exits during temporary-directory test"
+[[skip]]
+test = "persistence::ops::tests::atomic_write_produces_no_tmp_file_on_success"
+why = "Darling exits during persistence test"
+[[skip]]
+test = "persistence::ops::tests::load_tui_inherits_editor_from_gui_when_tui_has_none"
+why = "Darling exits during persistence test"
+[[skip]]
+test = "persistence::ops::tests::load_tui_keeps_own_editor_when_configured"
+why = "Darling exits during persistence test"
+[[skip]]
+test = "persistence::ops::tests::malformed_json_deserialises_to_defaults"
+why = "Darling exits during persistence test"
+[[skip]]
+test = "persistence::ops::tests::save_to_and_load_from_round_trip"
+why = "Darling exits during persistence test"
+[[skip]]
+test = "persistence::ops::tests::save_to_creates_parent_directories_automatically"
+why = "Darling exits during persistence test"
+[[skip]]
+test = "persistence::ops::tests::save_to_leaves_no_temp_files"
+why = "Darling exits during persistence test"
+[[skip]]
+test = "persistence::ops::tests::serde_default_missing_fields_load_cleanly"
+why = "Darling exits during persistence test"
+[[skip]]
+test = "persistence::ops::tests::settings_json_preserves_layout"
+why = "Darling exits during persistence test"
+[[skip]]
+test = "persistence::ops::tests::settings_json_preserves_open_tabs_and_active_index"
+why = "Darling exits during persistence test"
+[[skip]]
+test = "persistence::ops::tests::settings_json_round_trip"
+why = "Darling exits during persistence test"
+[[skip]]
+test = "persistence::ops::tests::update_tui_settings_does_not_inherit_gui_editor"
+why = "Darling exits during persistence test"
+[[skip]]
+test = "persistence::ops::tests::update_via_save_to_load_from_preserves_other_fields"
+why = "Darling exits during persistence test"
+[[skip]]
+test = "persistence::ops::tests::update_via_save_to_multiple_mutations_in_one_write"
+why = "Darling exits during persistence test"
