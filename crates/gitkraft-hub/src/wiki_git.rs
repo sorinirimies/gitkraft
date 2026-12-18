@@ -148,10 +148,12 @@ pub fn pages(dir: &Path) -> Vec<Page> {
             })
         })
         .collect();
-    v.sort_by(|a, b| {
-        (a.slug != "Home", a.slug.to_lowercase()).cmp(&(b.slug != "Home", b.slug.to_lowercase()))
-    });
+    sort_pages(&mut v);
     v
+}
+
+fn sort_pages(pages: &mut [Page]) {
+    pages.sort_by_cached_key(|page| (page.slug != "Home", page.slug.to_lowercase()));
 }
 
 /// The text of page `slug`.
@@ -354,6 +356,31 @@ mod tests {
         assert_eq!(p[1].title, "Getting Started");
         assert_eq!(read(tmp.path(), "Home").as_deref(), Ok("x"));
         assert!(read(tmp.path(), "Nope").is_err());
+    }
+
+    #[test]
+    fn page_sort_keeps_unicode_case_ties_in_input_order() {
+        let input: Vec<Page> = ["ÄBC", "home", "Home", "äbc", "Zebra", "APPLE", "apple"]
+            .into_iter()
+            .map(|slug| Page {
+                slug: slug.into(),
+                title: slug.into(),
+            })
+            .collect();
+        let mut expected = input.clone();
+        expected.sort_by(|a, b| {
+            (a.slug != "Home", a.slug.to_lowercase())
+                .cmp(&(b.slug != "Home", b.slug.to_lowercase()))
+        });
+        let mut actual = input;
+        sort_pages(&mut actual);
+        assert_eq!(actual, expected);
+        assert_eq!(
+            actual.iter().map(|p| p.slug.as_str()).collect::<Vec<_>>(),
+            ["Home", "APPLE", "apple", "home", "Zebra", "ÄBC", "äbc"]
+        );
+        sort_pages(&mut []);
+        sort_pages(&mut actual[..1]);
     }
 
     #[test]
