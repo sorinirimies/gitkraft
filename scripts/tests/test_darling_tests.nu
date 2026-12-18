@@ -1,5 +1,5 @@
 use std/assert
-use ../ci/darling_tests.nu [test_executables compiler_diagnostics verify_sha256 summarize skip_args binary_skipped run_one host_mapping]
+use ../ci/darling_tests.nu [test_executables compiler_diagnostics listed_tests verify_sha256 summarize skip_args binary_skipped run_one host_mapping]
 use runner.nu run-tests
 
 def artifact [exe: any, test: bool] {
@@ -33,6 +33,11 @@ def "test darling tests: dedupes and sorts" [] {
 
 def "test darling tests: empty input gives no executables" [] {
     assert equal (test_executables []) []
+}
+
+def "test darling tests: parse test names for crash isolation" [] {
+    assert equal (listed_tests "suite::one: test\nsuite::two: benchmark\n\n1 test, 1 benchmark") ["suite::one"]
+    assert equal (listed_tests "") []
 }
 
 def "test darling tests: SDK checksum rejects modified archives" [] {

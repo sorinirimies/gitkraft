@@ -37,6 +37,11 @@ export def compiler_diagnostics [lines: list<string>]: nothing -> list<string> {
     | get message.rendered
 }
 
+# Libtest lists one test per line, followed by ': test'.
+export def listed_tests [output: string]: nothing -> list<string> {
+    $output | lines | where {|line| $line | str ends-with ': test' } | each {|line| $line | str replace -r ': test$' '' }
+}
+
 # Counts the results ({ exe, code }) that passed (code 0) and failed.
 export def summarize [results: list]: nothing -> record<passed: int, failed: int> {
     let passed = $results | where code == 0 | length
@@ -239,6 +244,20 @@ def "main run" [...exe: string, --allow-fail, --skip-file: path = "scripts/ci/da
                 print -e $"── ($e) attempt ($attempt) ──"
                 print -e $r.stdout
                 print -e $r.stderr
+            }
+        }
+        if $r.exit_code != 0 {
+            # Isolate crashes that terminate libtest before it can name further failures.
+            let listing = run_one $abs [--list] $test_threads $timeout_secs
+            if $listing.exit_code == 0 {
+                for name in (listed_tests $listing.stdout) {
+                    let probe = run_one $abs [--exact $name] $test_threads $timeout_secs
+                    if $probe.exit_code != 0 {
+                        print -e $"PROBE FAILED: ($name) exit ($probe.exit_code)"
+                        print -e $probe.stdout
+                        print -e $probe.stderr
+                    }
+                }
             }
         }
         if $r.exit_code == 0 {
