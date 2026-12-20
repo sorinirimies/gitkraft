@@ -1,5 +1,5 @@
 use std/assert
-use ../ci/darling_tests.nu [test_executables compiler_diagnostics listed_tests verify_sha256 summarize skip_args binary_skipped run_one host_mapping]
+use ../ci/darling_tests.nu [test_executables compiler_diagnostics listed_tests verify_sha256 summarize skip_args binary_skipped run_one workspace_smoke_args]
 use runner.nu run-tests
 
 def artifact [exe: any, test: bool] {
@@ -94,10 +94,29 @@ def "test darling tests: binary_skipped matches executable name without cargo ha
     rm $f
 }
 
-def "test darling tests: maps workspace parent to system root inside prefix" [] {
-    let m = host_mapping /home/runner/work/gitkraft/gitkraft /home/runner
-    assert equal $m.link /home/runner/.darling/home/runner/work/gitkraft
-    assert equal $m.target /Volumes/SystemRoot/home/runner/work/gitkraft
+def "test darling tests: the guest smoke command maps Cargo paths and rejects an unreadable workspace" [] {
+    let scratch = (mktemp -d -t darling-workspace-XXXXXX)
+    let workspace = ($scratch | path join 'guest space' workspace)
+    let host = ($scratch | path join 'host space' workspace)
+    mkdir $host
+    'manifest' | save ($host | path join Cargo.toml)
+
+    let args = workspace_smoke_args $workspace $host
+    assert equal $args.0 shell
+    # Run the same command as the guest shell, with a fixture instead of SystemRoot.
+    let command = $args | skip 2
+    let result = (^sh ...$command | complete)
+    let repeated = (^sh ...$command | complete)
+    let mapped = (open --raw ($workspace | path join Cargo.toml))
+    rm ($host | path join Cargo.toml)
+    let missing = (^sh ...$command | complete)
+    rm -rf $scratch
+
+    assert equal $result.exit_code 0
+    assert equal $repeated.exit_code 0
+    assert equal $mapped manifest
+    assert equal $missing.exit_code 1
+    assert ($missing.stderr | str contains 'workspace mapping is not readable')
 }
 
 # A fake `darling`: a launcher that spawns a child outliving it and holding the output pipe.

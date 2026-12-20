@@ -108,18 +108,24 @@ def "main build" [--target: string = "x86_64-apple-darwin", --package: string = 
     null
 }
 
-# The host workspace's parent must appear at its compiled-in absolute path
-# inside the Darling prefix, where the real host is mounted at /Volumes/SystemRoot.
-export def host_mapping [workspace: path, home: path]: nothing -> record {
-    let parent = $workspace | path expand | path dirname
-    { link: $"($home)/.darling($parent)", target: $"/Volumes/SystemRoot($parent)" }
-}
-
-def "main map-host-path" [--workspace: path = "."] {
-    let m = host_mapping $workspace $env.HOME
-    mkdir ($m.link | path dirname)
-    ^ln -sfn $m.target $m.link
-    print $"($m.link) -> ($m.target)"
+# Cargo embeds absolute workspace paths in CARGO_BIN_EXE_*. Create the mapping
+# through the guest mount: modifying the overlay upperdir from Linux while it
+# is mounted can leave the new symlink invisible to the guest.
+export def workspace_smoke_args [workspace: string, mounted_workspace: string]: nothing -> list<string> {
+    let script = r#'workspace=$1
+mounted_workspace=$2
+if [ -e "$workspace" ] && [ ! -L "$workspace" ]; then
+    echo "cannot map workspace over existing guest path: $workspace" >&2
+    exit 1
+fi
+mkdir -p "$(dirname "$workspace")"
+ln -sfn "$mounted_workspace" "$workspace"
+if [ ! -r "$workspace/Cargo.toml" ]; then
+    echo "workspace mapping is not readable: $workspace" >&2
+    exit 1
+fi
+uname -a'#
+    [shell /bin/sh -eu -c $script sh $workspace $mounted_workspace]
 }
 
 # Keep both output streams, including failures, for the always-uploaded artifact.
@@ -147,7 +153,9 @@ def "main build-to-file" [--dir: path = "darling-trial", --target: string = "x86
 def "main smoke" [--dir: path = "darling-trial"] {
     mkdir $dir
     let log = $dir | path join smoke.log | path expand
-    let r = ^bash -c 'timeout --kill-after=10 90 darling shell uname -a </dev/null >"$1" 2>&1' bash $log | complete
+    let workspace = $env.PWD
+    let args = workspace_smoke_args $workspace $"/Volumes/SystemRoot($workspace)"
+    let r = ^bash -c 'log=$1; shift; exec timeout --kill-after=10 90 darling "$@" </dev/null >"$log" 2>&1' bash $log ...$args | complete
     print (open --raw $log)
     if $r.exit_code != 0 { error make --unspanned { msg: $"Darling smoke test failed: ($r.exit_code)" } }
 }
@@ -276,4 +284,4 @@ def "main run" [...exe: string, --allow-fail, --skip-file: path = "scripts/ci/da
     if $s.failed > 0 and not $allow_fail { exit 1 }
 }
 
-def main [] { print "nu scripts/ci/darling_tests.nu install | map-host-path | build-to-file | smoke | run-list | shutdown | diagnostics" }
+def main [] { print "nu scripts/ci/darling_tests.nu install | build-to-file | smoke | run-list | shutdown | diagnostics" }
