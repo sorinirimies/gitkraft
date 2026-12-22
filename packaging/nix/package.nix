@@ -52,13 +52,19 @@ rustPlatform.buildRustPackage {
   ];
 
   nativeBuildInputs = [ pkg-config perl ];
-  # nixpkgs builds aws-lc-sys (rustls) and libgit2-sys (LIBGIT2_NO_VENDOR) against
-  # the packaged libraries instead of their bundled copies.
+  # Use packaged aws-lc and OpenSSL; libgit2-sys needs its bundled libgit2 2.0
+  # until nixpkgs provides a compatible system version.
   buildInputs = [ openssl zlib fontconfig aws-lc libgit2 libssh2 ]
     ++ lib.optionals stdenv.hostPlatform.isLinux [ libxkbcommon wayland libx11 ];
 
   # Link the system OpenSSL instead of building the vendored copy.
   env.OPENSSL_NO_VENDOR = "1";
+
+  # nixpkgs' Rust hook forces a system libgit2, currently 1.9; git2 0.22 needs 2.0.
+  # Override after setup hooks so libgit2-sys can build its bundled copy.
+  preBuild = ''
+    export LIBGIT2_NO_VENDOR=0
+  '';
 
   # The test suite runs in CI; it needs a git identity and writable homes.
   doCheck = false;
