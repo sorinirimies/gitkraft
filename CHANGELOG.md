@@ -4,6 +4,32 @@ All notable changes to this project are documented here. It is generated from
 [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org) — do not edit it by hand.
 
+## [1.6.4](https://github.com/sorinirimies/gitkraft/compare/v1.6.3...v1.6.4) — 2026-12-22
+
+### 🐛 Bug fixes
+
+- **nix:** Build bundled libgit2 2 for git2 upgrade (#18) ([`da8fcf6`](https://github.com/sorinirimies/gitkraft/commit/da8fcf6aaeb11e36706940e81a7371c6223abd45))
+- **ci:** Limit Darling to linkable settings tests ([`ad3f477`](https://github.com/sorinirimies/gitkraft/commit/ad3f477a955de33d93d17b218783ff8969322b88))
+- **ci:** Pass SDK stub paths without sysroot ([`f1f4c45`](https://github.com/sorinirimies/gitkraft/commit/f1f4c45a5bf337d6f8e423866a0aa9d153600268))
+- **ci:** Use verified SDK stubs for Darling cross-linking ([`5dff06e`](https://github.com/sorinirimies/gitkraft/commit/5dff06eee241dcaea95810afed3192c8d1c8c70b))
+- **ci:** Link Darling frameworks for macOS tests ([`d41ea57`](https://github.com/sorinirimies/gitkraft/commit/d41ea57bfc100c4b5bc4d63ba107dbc0bf482aab))
+- **ci:** Narrow Darling test scope and retain diagnostics ([`e100bac`](https://github.com/sorinirimies/gitkraft/commit/e100baca54e301801a9362a256a30041aba3f45c))
+
+### 📦 Dependencies
+
+- Update git2 to resolve unsound diff advisory (#17) ([`881ee22`](https://github.com/sorinirimies/gitkraft/commit/881ee2274aff2345f4a6e45c540cc7f9d0a0e837))
+- Nightly cargo update 2026-12-22 ([`eb43669`](https://github.com/sorinirimies/gitkraft/commit/eb436694d531fd63d6a48f1c11ed720786791ed3))
+- Nightly cargo update 2026-12-21 ([`5e7cc24`](https://github.com/sorinirimies/gitkraft/commit/5e7cc24897a8488986d4c4d1c7a3444d02f08614))
+- Nightly cargo update 2026-12-20 ([`890710c`](https://github.com/sorinirimies/gitkraft/commit/890710c3373c4a0252b8aaeef7f24efdc4f97a3b))
+- Nightly cargo update 2026-12-19 ([`5d868b7`](https://github.com/sorinirimies/gitkraft/commit/5d868b78af790c6162ee4343de84958fc82498a2))
+
+### 🔄 CI and release
+
+- Bump actions/upload-artifact from 4 to 7 (#16) ([`2a7421d`](https://github.com/sorinirimies/gitkraft/commit/2a7421d399dd38639ebb245d787dc4e1d7c5acb4))
+- Skip confirmed Darling persistence crashes ([`85ee89d`](https://github.com/sorinirimies/gitkraft/commit/85ee89de4ba2c5ce9666a279380fef30e959eece))
+- Isolate Darling test process crashes ([`ff4e1a2`](https://github.com/sorinirimies/gitkraft/commit/ff4e1a2cb05ae6b2ae237338298cfc92febe5da1))
+- Test headless macOS crates with Darling ([`eddf9b1`](https://github.com/sorinirimies/gitkraft/commit/eddf9b1e0379a0d66fa9a16c7b74055c6cfee0b6))
+
 ## [1.6.3](https://github.com/sorinirimies/gitkraft/compare/v1.6.2...v1.6.3) — 2026-12-18
 
 ### ✨ Features
