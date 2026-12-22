@@ -177,7 +177,7 @@ fn staged_diff(repo: &Path, path: &str) -> Result<String, String> {
     let head = r.head().ok().and_then(|h| h.peel_to_tree().ok());
     let mut o = git2::DiffOptions::new();
     if !path.is_empty() {
-        o.pathspec(clean(path)?);
+        o.pathspec(clean(path)?).map_err(|e| e.to_string())?;
     }
     let diff = r
         .diff_tree_to_index(head.as_ref(), None, Some(&mut o))

@@ -104,7 +104,8 @@ pub fn discard_file_changes(repo: &Repository, path: &str) -> Result<()> {
     debug!("discarding changes for: {}", path);
 
     let mut cb = CheckoutBuilder::new();
-    cb.path(path);
+    cb.path(path)
+        .with_context(|| format!("invalid checkout path '{path}'"))?;
     cb.force();
 
     repo.checkout_head(Some(&mut cb))
@@ -199,6 +200,20 @@ mod tests {
 
         let content = fs::read_to_string(&file_path).unwrap();
         assert_eq!(content.replace("\r\n", "\n"), "hello world\n");
+    }
+
+    #[test]
+    fn discard_rejects_nul_path_without_touching_other_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = init_repo_with_commit(tmp.path());
+        let file_path = tmp.path().join("hello.txt");
+        fs::write(&file_path, "uncommitted changes\n").unwrap();
+
+        assert!(discard_file_changes(&repo, "bad\0path").is_err());
+        assert_eq!(
+            fs::read_to_string(file_path).unwrap(),
+            "uncommitted changes\n"
+        );
     }
 
     #[test]

@@ -62,7 +62,8 @@ pub fn get_working_dir_single_file_diff(repo: &Repository, file_path: &str) -> R
     let mut opts = DiffOptions::new();
     opts.include_untracked(true)
         .recurse_untracked_dirs(true)
-        .pathspec(file_path);
+        .pathspec(file_path)
+        .with_context(|| format!("invalid diff path '{file_path}'"))?;
     let diff = repo
         .diff_index_to_workdir(None, Some(&mut opts))
         .context("failed to diff index to workdir for single file")?;
@@ -79,7 +80,8 @@ pub fn get_working_dir_single_file_diff(repo: &Repository, file_path: &str) -> R
 pub fn get_staged_single_file_diff(repo: &Repository, file_path: &str) -> Result<DiffInfo> {
     let head_tree = repo.head().ok().and_then(|r| r.peel_to_tree().ok());
     let mut opts = DiffOptions::new();
-    opts.pathspec(file_path);
+    opts.pathspec(file_path)
+        .with_context(|| format!("invalid diff path '{file_path}'"))?;
     let diff = repo
         .diff_tree_to_index(head_tree.as_ref(), None, Some(&mut opts))
         .context("failed to diff HEAD to index for single file")?;
@@ -238,7 +240,8 @@ pub fn get_single_file_diff(repo: &Repository, oid_str: &str, file_path: &str) -
     };
 
     let mut opts = DiffOptions::new();
-    opts.pathspec(file_path);
+    opts.pathspec(file_path)
+        .with_context(|| format!("invalid diff path '{file_path}'"))?;
 
     let diff = repo
         .diff_tree_to_tree(parent_tree.as_ref(), Some(&commit_tree), Some(&mut opts))
@@ -269,7 +272,8 @@ pub fn diff_file_commit_vs_workdir(
     let commit_tree = commit.tree().context("commit has no tree")?;
 
     let mut opts = DiffOptions::new();
-    opts.pathspec(file_path);
+    opts.pathspec(file_path)
+        .with_context(|| format!("invalid diff path '{file_path}'"))?;
 
     // Diff: commit tree → working directory (including the index)
     let diff = repo

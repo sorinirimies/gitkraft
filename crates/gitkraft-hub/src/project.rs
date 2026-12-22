@@ -136,7 +136,6 @@ fn remote_pairs(repo: &git2::Repository) -> Vec<(String, String)> {
     names
         .iter()
         .flatten()
-        .flatten()
         .filter_map(|n| {
             let r = repo.find_remote(n).ok()?;
             Some((n.to_string(), r.url().ok()?.to_string()))
