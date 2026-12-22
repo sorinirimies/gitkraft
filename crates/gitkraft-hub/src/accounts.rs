@@ -93,7 +93,7 @@ pub fn remote_urls(dir: &std::path::Path) -> Vec<String> {
     let Ok(names) = repo.remotes() else {
         return Vec::new();
     };
-    let mut names: Vec<&str> = names.iter().flatten().flatten().collect();
+    let mut names: Vec<&str> = names.iter().flatten().collect();
     names.sort_by_key(|n| *n != "origin");
     names
         .into_iter()

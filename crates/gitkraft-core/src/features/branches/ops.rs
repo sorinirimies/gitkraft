@@ -18,7 +18,9 @@ pub fn list_branches(repo: &Repository) -> Result<Vec<BranchInfo>> {
     for branch_result in repo.branches(None)? {
         let (branch, bt) = branch_result?;
 
-        let name = branch.name()?.unwrap_or("<invalid utf-8>").to_string();
+        let name = std::str::from_utf8(branch.name_bytes()?)
+            .unwrap_or("<invalid utf-8>")
+            .to_string();
 
         let branch_type = match bt {
             Git2BranchType::Local => BranchType::Local,

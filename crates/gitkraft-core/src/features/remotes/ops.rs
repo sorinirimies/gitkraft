@@ -13,7 +13,7 @@ pub fn list_remotes(repo: &Repository) -> Result<Vec<RemoteInfo>> {
     let mut remotes = Vec::with_capacity(remote_names.len());
 
     for name in remote_names.iter() {
-        let name = name.ok().flatten().unwrap_or("<invalid utf-8>");
+        let name = name.unwrap_or("<invalid utf-8>");
         let remote = repo
             .find_remote(name)
             .with_context(|| format!("failed to find remote '{name}'"))?;
