@@ -177,7 +177,10 @@ pub fn checkout_file_at_commit(repo: &Repository, oid_str: &str, file_path: &str
     let tree = commit.tree().context("commit has no tree")?;
 
     let mut opts = git2::build::CheckoutBuilder::new();
-    opts.path(file_path).force().update_index(true);
+    opts.path(file_path)
+        .with_context(|| format!("invalid checkout path '{file_path}'"))?
+        .force()
+        .update_index(true);
 
     repo.checkout_tree(&tree.into_object(), Some(&mut opts))
         .with_context(|| format!("failed to checkout '{file_path}' from commit {oid_str}"))?;
@@ -719,6 +722,16 @@ mod tests {
         checkout_file_at_commit(&repo, &head_oid, "hello.txt").unwrap();
         let content = std::fs::read_to_string(dir.path().join("hello.txt")).unwrap();
         assert_eq!(content.replace("\r\n", "\n"), "Hello, world!\n");
+    }
+
+    #[test]
+    fn checkout_file_at_commit_rejects_nul_path_without_panicking() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo_with_commit(dir.path());
+        let oid = repo.head().unwrap().target().unwrap().to_string();
+
+        let err = checkout_file_at_commit(&repo, &oid, "invalid\0path").unwrap_err();
+        assert!(err.to_string().contains("invalid checkout path"));
     }
 
     #[test]
